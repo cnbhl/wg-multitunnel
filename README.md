@@ -18,8 +18,10 @@ git clone https://github.com/cnbhl/wg-multitunnel && cd wg-multitunnel
 
 The installer builds the app with the Xcode Command Line Tools (`xcode-select --install`), copies it to
 `~/Applications/Multitunnel.app` and asks for your administrator password once. To export your
-tunnels from the WireGuard app, use *Export tunnels to zip*. Run `./install.sh` again to update or to
-import more profiles, and `./install.sh --uninstall` to remove everything except your profiles.
+tunnels from the WireGuard app, use *Export tunnels to zip*, and **delete the zip after the import**:
+it holds your private keys in plain text. Run `./install.sh` again to update or to import more profiles;
+an existing profile is never replaced (remove it first with `sudo rm /etc/wireguard/NAME.conf`).
+`./install.sh --uninstall` removes everything except your profiles.
 
 ## Use
 
@@ -49,7 +51,17 @@ Multitunnel.app ──sudo -n──▶ /opt/wg-multitunnel/bin/wgctl ──▶ w
   `/opt/wg-multitunnel/bin` (the installer refuses binaries that link non-system libraries) and
   macOS tools. `wgctl` is a `zsh -f` script, so it reads no user startup files.
 - Profiles contain private keys and are readable by root only (`/etc/wireguard`, mode 600).
-- `wgctl` accepts only names of existing profiles.
+- `wgctl` accepts only names of existing profiles and never writes a private key to disk.
+- Every route is checked after it is set. If a network is already routed elsewhere, for example
+  because a foreign Wi-Fi uses the same address range as your home network, the tunnel is not started
+  instead of quietly sending that traffic to the local network.
+- Any program running as your user can connect, disconnect and list tunnels (names and routes,
+  never keys).
+- Only import profiles you trust: `AllowedIPs` decides what goes through a tunnel, and a profile with
+  `0.0.0.0/1, 128.0.0.0/1` would capture all traffic.
+- There is no kill switch: after disconnecting, traffic to those networks takes the normal route.
+
+Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 
 ## Limitations
 

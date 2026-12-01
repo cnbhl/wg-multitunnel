@@ -2,15 +2,19 @@
 # wgctl: starts and stops WireGuard split tunnels from /etc/wireguard. Runs as root via sudo.
 #   wgctl list | up NAME | down NAME | down-all
 # Calls only root-owned copies of wg and wireguard-go plus macOS tools; zsh -f reads no user files.
-# Default routes (0.0.0.0/0, ::/0) and DNS settings in a profile are ignored.
+# Default routes (0.0.0.0/0, ::/0), DNS settings and scripts (PostUp etc.) in a profile are ignored.
 emulate -R zsh
 setopt err_exit no_unset pipe_fail extended_glob
 umask 077
 export PATH=/opt/wg-multitunnel/bin:/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 CONF=/etc/wireguard RUN=/var/run/wg-multitunnel SOCK=/var/run/wireguard
+zmodload zsh/system
 
 die() { print -u2 -r -- "wgctl: $*"; exit 1 }
 (( EUID == 0 )) || die "must run as root"
+UNDO=()   # removed when wgctl fails or is interrupted; removing a control socket stops its wireguard-go
+trap 'rm -f $UNDO' EXIT
+trap 'exit 1' INT TERM HUP
 
 check() { [[ $1 == [a-z0-9][a-z0-9_-]# && ${#1} -le 15 ]] || die "invalid tunnel name: $1" }
 
@@ -37,38 +41,47 @@ parse() {
   [[ $MTU == <-> ]] || die "invalid MTU in $1"
 }
 
-# iface NAME: prints the utun of a running tunnel, fails otherwise
+# lock NAME: one wgctl at a time per tunnel; the lock ends with the process
+lock() { mkdir -p $RUN; : >> $RUN/$1.lock; zsystem flock -t 30 $RUN/$1.lock || die "$1 is busy" }
+
+# iface NAME: prints the utun of a running tunnel, fails otherwise. The public key stored at "up"
+# must match, so a crashed tunnel whose utun number was reused is not taken for ours.
 iface() {
-  local i
-  [[ -f $RUN/$1.if ]] && i=$(<$RUN/$1.if) && [[ $i == utun<-> && -S $SOCK/$i.sock ]] && ifconfig $i >/dev/null 2>&1 && print $i
+  local f
+  [[ -f $RUN/$1.if ]] && f=($(<$RUN/$1.if)) && [[ $#f == 2 && $f[1] == utun<-> && -S $SOCK/$f[1].sock ]] &&
+    [[ $(wg show $f[1] public-key 2>/dev/null) == "$f[2]" ]] && print $f[1]
 }
 
 up() {
-  local i a r
-  parse $1
+  local i a r f g
+  parse $1; lock $1
   if iface $1 >/dev/null; then return 0; fi
   (( $#ROUTES )) || die "$1 only has a default route; full tunnels are not supported"
-  mkdir -p $RUN
+  UNDO=($RUN/.$1 $RUN/.$1.err)
   WG_TUN_NAME_FILE=$RUN/.$1 wireguard-go utun </dev/null >$RUN/.$1.err 2>&1 || die "wireguard-go: $(<$RUN/.$1.err)"
-  i=$(<$RUN/.$1); rm -f $RUN/.$1 $RUN/.$1.err
-  print $i > $RUN/$1.if
-  trap "rm -f $SOCK/$i.sock $RUN/$1.if $RUN/.$1.conf" ZERR   # on any error: stop wireguard-go again
-  print -rn -- $WGCONF > $RUN/.$1.conf
-  wg setconf $i $RUN/.$1.conf
-  rm -f $RUN/.$1.conf
+  i=$(<$RUN/.$1); rm -f $UNDO
+  UNDO=($SOCK/$i.sock)
+  print -rn -- $WGCONF | wg setconf $i /dev/stdin   # the private key never touches the disk
   for a in $ADDRS; do
     if [[ $a == *:* ]]; then ifconfig $i inet6 $a alias; else ifconfig $i inet $a ${a%/*} alias; fi
   done
   ifconfig $i mtu $MTU up
+  # A network that is already routed elsewhere (e.g. the same LAN range in a foreign Wi-Fi) would
+  # silently bypass the tunnel, so every route is checked; "add" fails harmlessly if it exists on $i.
   for r in $ROUTES; do
-    route -q -n add -inet${${(M)r:#*:*}:+6} $r -interface $i >/dev/null 2>&1 || true   # may exist already
+    f=-inet${${(M)r:#*:*}:+6}
+    route -q -n add $f $r -interface $i >/dev/null 2>&1 || true
+    g=$(route -n get $f ${r%/*} 2>/dev/null | sed -n 's/^ *interface: //p') || true
+    [[ $g == $i ]] || die "$1 not started: $r is already routed via ${g:-nothing}"
   done
+  print -r -- "$i $(wg show $i public-key)" > $RUN/$1.if
+  UNDO=()
 }
 
 # wireguard-go exits when its socket is removed; the utun and its routes disappear with it
 down() {
   local i
-  check $1
+  check $1; lock $1
   if i=$(iface $1); then
     rm -f $SOCK/$i.sock
     repeat 50 { ifconfig $i >/dev/null 2>&1 || break; sleep 0.1 }

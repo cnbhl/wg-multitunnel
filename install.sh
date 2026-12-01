@@ -8,19 +8,24 @@ cd ${0:A:h}
 OPT=/opt/wg-multitunnel RULE=/etc/sudoers.d/wg-multitunnel APP=~/Applications/Multitunnel.app
 die() { print -u2 -r -- "install.sh: $*"; exit 1 }
 
-if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: USER BIN CONFDIR
+if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: BIN CONFDIR
   export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-  [[ $2 == [A-Za-z0-9._-]## ]] || die "unexpected user name: $2"
-  bins=($3/wg(:A) $3/wireguard-go(:A))
-  for b in $bins; do  # root must never load user-writable libraries
-    [[ -z $(otool -L $b | tail -n +2 | grep -Ev $'^\t/(usr/lib|System/Library)/') ]] || die "${b:t} links non-system libraries"
-  done
+  U=${SUDO_USER:-}
+  [[ $U == [A-Za-z0-9._-]## && $U != root ]] || die "run as your normal user, without sudo"
+  [[ ! -e /opt || -z $(find /opt -maxdepth 0 \( ! -user root -o -perm +022 \)) ]] || die "/opt must belong to root"
+  [[ -x $OPT/bin/wgctl ]] && $OPT/bin/wgctl down-all  # the old version stops its own tunnels
   install -d -m 755 -o root -g wheel $OPT $OPT/bin
-  install -m 755 -o root -g wheel $bins wgctl $OPT/bin/
+  install -m 755 -o root -g wheel $2/wg(:A) $2/wireguard-go(:A) wgctl $OPT/bin/
+  for b in $OPT/bin/wg $OPT/bin/wireguard-go; do  # root must never load user-writable libraries
+    [[ -z $(otool -L $b | tail -n +2 | grep -Ev $'^\t/(usr/lib|System/Library)/') ]] || { rm -f $b; die "${b:t} links non-system libraries" }
+  done
   install -d -m 700 -o root -g wheel /etc/wireguard
-  for f in $4/*.conf(N); do install -m 600 -o root -g wheel $f /etc/wireguard/; done
+  for f in $3/*.conf(N); do  # never replace a profile: it holds the only copy of its private key
+    if [[ -e /etc/wireguard/${f:t} ]]; then print -r -- "  ${f:t:r} exists in /etc/wireguard, not replaced"
+    else install -m 600 -o root -g wheel $f /etc/wireguard/; fi
+  done
   r=$(mktemp)
-  print -r -- "$2 ALL=(root) NOPASSWD: $OPT/bin/wgctl" > $r
+  print -r -- "$U ALL=(root) NOPASSWD: $OPT/bin/wgctl" > $r
   visudo -cqf $r || die "sudoers rule rejected by visudo"
   install -m 440 -o root -g wheel $r $RULE
   rm -f $r
@@ -81,7 +86,7 @@ for f in $files; do
 done
 
 print "Administrator password for the setup in $OPT, /etc/wireguard and $RULE:"
-sudo /bin/zsh -f ${0:A} --root $USER $BIN $T/conf
+sudo /bin/zsh -f ${0:A} --root $BIN $T/conf
 
 pkill -x Multitunnel || true
 rm -rf $APP

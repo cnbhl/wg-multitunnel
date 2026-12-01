@@ -1,29 +1,54 @@
 name: test
 on: [push, pull_request]
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: brew install wireguard-tools
-      - name: Install with a test profile
+      - name: Install with test profiles
         run: |
-          key=$(wg genkey)
-          printf '[Interface]\nPrivateKey = %s\nAddress = 10.99.0.2/32\nDNS = 10.99.0.1\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.99.0.0/24, 0.0.0.0/0\nEndpoint = 192.0.2.1:51820\n' \
-            "$key" "$(echo "$key" | wg pubkey)" > "Test Tunnel.conf"
-          ./install.sh "Test Tunnel.conf"
+          p() {  # p FILE ALLOWEDIPS: profile with a fresh key pair
+            key=$(wg genkey)
+            printf '[Interface]\nPrivateKey = %s\nAddress = 10.99.0.2/32\nDNS = 10.99.0.1\n[Peer]\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = 192.0.2.1:51820\n' \
+              "$key" "$(echo "$key" | wg pubkey)" "$2" > "$1"
+          }
+          p "Test Tunnel.conf" "10.99.0.0/24, 0.0.0.0/0"
+          p clash.conf 10.98.0.0/24
+          ./install.sh "Test Tunnel.conf" clash.conf
       - name: Connect and disconnect
         run: |
           w() { sudo -n /opt/wg-multitunnel/bin/wgctl "$@"; }
-          w list | grep -qx $'test-tunnel\tdown\tTest Tunnel\t10.99.0.0/24'
+          st() { w list | awk -F'\t' -v n="$1" '$1 == n { print $2 "|" $3 "|" $4 }'; }
+          procs() { pgrep -x wireguard-go | wc -l | tr -d ' '; }
+          via() { route -n get "$1" 2>/dev/null | awk '/interface:/ { print $2 }'; }
+          test "$(st test-tunnel)" = "down|Test Tunnel|10.99.0.0/24"
+          w up test-tunnel & w up test-tunnel; wait     # the lock allows only one wireguard-go
+          test "$(procs)" = 1
+          test "$(st test-tunnel)" = "up|Test Tunnel|10.99.0.0/24"
+          case "$(via 10.99.0.1)" in utun*) ;; *) echo "no route through the tunnel"; exit 1 ;; esac
+          sudo pkill -9 -x wireguard-go; sleep 1        # a crashed tunnel must not show as connected
+          test "$(st test-tunnel)" = "down|Test Tunnel|10.99.0.0/24"
           w up test-tunnel
-          w list | grep -q $'^test-tunnel\tup'
-          route -n get 10.99.0.1 | grep -q 'interface: utun'
           w down test-tunnel
-          w list | grep -q $'^test-tunnel\tdown'
-          if route -n get 10.99.0.1 | grep -q 'interface: utun'; then echo "route left behind"; exit 1; fi
+          test "$(procs)" = 0
+          case "$(via 10.99.0.1)" in utun*) echo "route left behind"; exit 1 ;; esac
           if w up ../etc; then echo "invalid name accepted"; exit 1; fi
+      - name: Refuse a network that is already routed elsewhere
+        run: |
+          sudo route -q -n add -net 10.98.0.0/24 127.0.0.1
+          if sudo -n /opt/wg-multitunnel/bin/wgctl up clash; then echo "clashing route accepted"; exit 1; fi
+          sleep 1
+          test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 0
+      - name: Reinstall keeps existing profiles
+        run: |
+          printf '[Interface]\n' > clash.conf
+          ./install.sh clash.conf > out.txt
+          grep 'clash exists in /etc/wireguard, not replaced' out.txt
+          sudo grep 10.98.0.0/24 /etc/wireguard/clash.conf
       - name: Uninstall
         run: |
           ./install.sh --uninstall

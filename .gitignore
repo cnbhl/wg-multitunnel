@@ -1,1 +1,4 @@
 .DS_Store
+# never commit WireGuard profiles or exports: they contain private keys
+*.conf
+*.zip
