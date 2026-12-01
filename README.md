@@ -22,6 +22,17 @@ tunnels from the WireGuard app, use *Export tunnels to zip*, and **delete the zi
 it holds your private keys in plain text. Run `./install.sh` again to update.
 `./install.sh --uninstall` removes everything except your profiles.
 
+### What you download and how much space it takes
+
+| | Size |
+|---|---|
+| This project (release zip) | about 20 KB |
+| Installed: app, `wgctl` and root-owned copies of `wg` and `wireguard-go` | about 3.3 MB |
+| `brew install wireguard-tools` | about 80 MB, of which `wg` and `wireguard-go` are 3 MB; the rest (bash, gettext, ncurses …) is for `wg-quick`, which Multitunnel does not use |
+| Xcode Command Line Tools, to build the app | about 2.7 GB, but Homebrew installs them anyway: if you have Homebrew, you have them |
+
+Measured with version 0.2 on Apple Silicon.
+
 ## Use
 
 Click the shield in the menu bar and tick the tunnels you want. Hover over a tunnel to see its routes.
