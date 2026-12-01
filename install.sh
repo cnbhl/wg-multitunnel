@@ -11,12 +11,12 @@ die() { print -u2 -r -- "install.sh: $*"; exit 1 }
 if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: USER BIN CONFDIR
   export PATH=/usr/bin:/bin:/usr/sbin:/sbin
   [[ $2 == [A-Za-z0-9._-]## ]] || die "unexpected user name: $2"
-  for b in wg wireguard-go; do  # root must never load user-writable libraries
-    [[ -z $(otool -L ${${:-$3/$b}:A} | tail -n +2 | grep -Ev $'^\t/(usr/lib|System/Library)/') ]] \
-      || die "$b links non-system libraries"
+  bins=($3/wg(:A) $3/wireguard-go(:A))
+  for b in $bins; do  # root must never load user-writable libraries
+    [[ -z $(otool -L $b | tail -n +2 | grep -Ev $'^\t/(usr/lib|System/Library)/') ]] || die "${b:t} links non-system libraries"
   done
   install -d -m 755 -o root -g wheel $OPT $OPT/bin
-  install -m 755 -o root -g wheel ${${:-$3/wg}:A} ${${:-$3/wireguard-go}:A} wgctl $OPT/bin/
+  install -m 755 -o root -g wheel $bins wgctl $OPT/bin/
   install -d -m 700 -o root -g wheel /etc/wireguard
   for f in $4/*.conf(N); do install -m 600 -o root -g wheel $f /etc/wireguard/; done
   r=$(mktemp)
