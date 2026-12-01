@@ -1,6 +1,7 @@
 #!/bin/zsh -f
-# wgctl: starts and stops WireGuard split tunnels from /etc/wireguard. Runs as root via sudo.
-#   wgctl list | up NAME | down NAME | down-all
+# wgctl: starts and stops WireGuard split tunnels from /etc/wireguard. Runs as root.
+#   wgctl list | up NAME | down NAME | down-all | renew NAME   allowed without password by the sudo rule
+#   wgctl import FILE...                                       needs the administrator password
 # Calls only root-owned copies of wg and wireguard-go plus macOS tools; zsh -f reads no user files.
 # Default routes (0.0.0.0/0, ::/0), DNS settings and scripts (PostUp etc.) in a profile are ignored.
 emulate -R zsh
@@ -8,7 +9,7 @@ setopt err_exit no_unset pipe_fail extended_glob
 umask 077
 export PATH=/opt/wg-multitunnel/bin:/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 CONF=/etc/wireguard RUN=/var/run/wg-multitunnel SOCK=/var/run/wireguard
-zmodload zsh/system
+zmodload zsh/system zsh/datetime
 
 die() { print -u2 -r -- "wgctl: $*"; exit 1 }
 (( EUID == 0 )) || die "must run as root"
@@ -18,27 +19,44 @@ trap 'exit 1' INT TERM HUP
 
 check() { [[ $1 == [a-z0-9][a-z0-9_-]# && ${#1} -le 15 ]] || die "invalid tunnel name: $1" }
 
-# parse NAME: sets TITLE, ADDRS, ROUTES, MTU and WGCONF (the part "wg setconf" understands)
+# parse NAME: sets TITLE, ADDRS, ROUTES, MTU, PEERS (public key, endpoint, ...) and WGCONF (the part
+# "wg setconf" understands)
 parse() {
-  local line key val
+  local line key val sec= pk= ep= ka=
   check $1; [[ -f $CONF/$1.conf ]] || die "no profile $CONF/$1.conf"
-  TITLE=$1 ADDRS=() ROUTES=() MTU=1420 WGCONF=
+  TITLE=$1 ADDRS=() ROUTES=() PEERS=() MTU=1420 WGCONF=
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line == '# Name:'* ]]; then TITLE=${${line#'# Name:'}## #}; continue; fi
     line=${${${line%%\#*}##[[:space:]]#}%%[[:space:]]#}
     if [[ -z $line ]]; then continue; fi
-    if [[ $line == \[*\] ]]; then WGCONF+=$line$'\n'; continue; fi
+    if [[ $line == \[*\] ]]; then endsec; sec=${line:l}; WGCONF+=$line$'\n'; continue; fi
     key=${${line%%=*}%%[[:space:]]#} val=${${line#*=}//[[:space:]]/}
     case ${key:l} in
       address) ADDRS+=(${(s:,:)val}) ;;
       mtu) MTU=$val ;;
       dns|table|preup|postup|predown|postdown|saveconfig) ;;
       *) WGCONF+="$key = $val"$'\n'
-         if [[ ${key:l} == allowedips ]]; then ROUTES+=(${${(s:,:)val}:#(0.0.0.0/0|::/0)}); fi ;;
+         case ${key:l} in
+           allowedips) ROUTES+=(${${(s:,:)val}:#(0.0.0.0/0|::/0)}) ;;
+           publickey) pk=$val ;;
+           endpoint) ep=$val ;;
+           persistentkeepalive) ka=$val ;;
+         esac ;;
     esac
   done < $CONF/$1.conf
+  endsec
   ROUTES=(${(u)ROUTES})
   [[ $MTU == <-> ]] || die "invalid MTU in $1"
+}
+
+# endsec: called by parse at the end of each section. A peer without PersistentKeepalive gets 25
+# seconds, so it answers at least every 2 minutes and the handshake age shows whether it is reachable.
+endsec() {
+  if [[ $sec == '[peer]' ]]; then
+    if [[ -z $ka ]]; then WGCONF+=$'PersistentKeepalive = 25\n'; fi
+    if [[ -n $pk && -n $ep ]]; then PEERS+=($pk $ep); fi
+  fi
+  pk= ep= ka=
 }
 
 # lock NAME: one wgctl at a time per tunnel; the lock ends with the process
@@ -48,8 +66,17 @@ lock() { mkdir -p $RUN; : >> $RUN/$1.lock; zsystem flock -t 30 $RUN/$1.lock || d
 # must match, so a crashed tunnel whose utun number was reused is not taken for ours.
 iface() {
   local f
-  [[ -f $RUN/$1.if ]] && f=($(<$RUN/$1.if)) && [[ $#f == 2 && $f[1] == utun<-> && -S $SOCK/$f[1].sock ]] &&
+  [[ -f $RUN/$1.if ]] && f=($(<$RUN/$1.if)) && [[ $#f == 3 && $f[1] == utun<-> && -S $SOCK/$f[1].sock ]] &&
     [[ $(wg show $f[1] public-key 2>/dev/null) == "$f[2]" ]] && print $f[1]
+}
+
+# ages NAME UTUN: sets HS (seconds since the last handshake, empty if none yet) and AGE (since "up")
+ages() {
+  local t last=0 f=($(<$RUN/$1.if))
+  for t in ${(f)"$(wg show $2 latest-handshakes 2>/dev/null || true)"}; do
+    if (( ${t##*[[:space:]]} > last )); then last=${t##*[[:space:]]}; fi
+  done
+  HS=${${last:#0}:+$(( EPOCHSECONDS - last ))} AGE=$(( EPOCHSECONDS - f[3] ))
 }
 
 up() {
@@ -80,8 +107,35 @@ up() {
     [[ $g == $i ]] || die "$1 not started: $r is already routed via ${g:-nothing}"
   done
   k=$(wg show $i public-key)
-  print -r -- "$i $k" > $RUN/$1.if
+  print -r -- "$i $k $EPOCHSECONDS" > $RUN/$1.if
   UNDO=()
+}
+
+# renew NAME: resolves the endpoint host names again, e.g. after a server's dynamic IP address changed.
+# Changes nothing if a name does not resolve.
+renew() {
+  local i p e
+  parse $1; lock $1
+  i=$(iface $1) || return 0
+  for p e in $PEERS; do WG_ENDPOINT_RESOLUTION_RETRIES=2 wg set $i peer $p endpoint $e 2>/dev/null || true; done
+}
+
+# import FILE...: copies WireGuard profiles to /etc/wireguard. The tunnel name is the file name in lower
+# case (a-z 0-9 - _, max. 15 characters); the original name is kept as "# Name:" for the menu. Never
+# replaces a profile: it holds the only copy of its private key.
+import() {
+  local f n b i seen=()
+  install -d -m 700 -o root -g wheel $CONF
+  for f; do
+    n=${${${${${f:t:r}:l}//[^a-z0-9_-]/-}//-##/-}##-#}; n=${n:-tunnel} b=${n[1,13]} i=1
+    n=${n[1,15]}
+    while (( ${seen[(Ie)$n]} )); do n=$b-$((++i)); done
+    seen+=($n)
+    if ! grep -q '^\[Interface\]' $f; then print -r -- "${f:t} is not a WireGuard profile, skipped"; continue; fi
+    if [[ -e $CONF/$n.conf ]]; then print -r -- "$n exists in $CONF, not replaced"; continue; fi
+    { grep -q '^# Name:' $f || print -r -- "# Name: ${f:t:r}"; cat $f } > $CONF/$n.conf   # mode 600 by umask
+    print -r -- "${f:t} -> $n"
+  done
 }
 
 # wireguard-go exits when its socket is removed; the utun and its routes disappear with it
@@ -95,13 +149,16 @@ down() {
   rm -f $RUN/$1.if
 }
 
+# list: one line per profile: name, up|down, title, routes, seconds since the last handshake, since up
 list() {
-  local f n
+  local f n i st
   for f in $CONF/*.conf(N); do
     n=${f:t:r}
     if [[ $n != [a-z0-9][a-z0-9_-]# || ${#n} -gt 15 ]]; then continue; fi
     parse $n
-    print -r -- "$n"$'\t'"$(iface $n >/dev/null && print up || print down)"$'\t'"$TITLE"$'\t'"${(j:,:)ROUTES}"
+    st=down HS= AGE=
+    if i=$(iface $n); then st=up; ages $n $i; fi
+    print -r -- "$n"$'\t'"$st"$'\t'"$TITLE"$'\t'"${(j:,:)ROUTES}"$'\t'"$HS"$'\t'"$AGE"
   done
 }
 
@@ -110,5 +167,7 @@ case ${1:-}:$# in
   up:2) up $2 ;;
   down:2) down $2 ;;
   down-all:1) for f in $RUN/*.if(N); do down ${f:t:r}; done ;;
-  *) die "usage: wgctl list | up NAME | down NAME | down-all" ;;
+  renew:2) renew $2 ;;
+  import:<2->) shift; import "$@" ;;
+  *) die "usage: wgctl list | up NAME | down NAME | down-all | renew NAME | import FILE..." ;;
 esac

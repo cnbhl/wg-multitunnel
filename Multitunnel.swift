@@ -1,13 +1,20 @@
 // Multitunnel: menu bar switch for several WireGuard split tunnels at once.
-// All work is done by "sudo -n /opt/wg-multitunnel/bin/wgctl list|up|down|down-all" (see install.sh).
+// All work is done by "sudo -n /opt/wg-multitunnel/bin/wgctl list|up|down|down-all|renew" (see install.sh);
+// importing profiles runs "wgctl import" with the administrator password.
 import AppKit
 import ServiceManagement
+import UniformTypeIdentifiers
 
 let wgctl = "/opt/wg-multitunnel/bin/wgctl"
 let german = Locale.preferredLanguages.first?.hasPrefix("de") == true
 func L(_ en: String, _ de: String) -> String { german ? de : en }
 
-struct Tunnel { let name: String, up: Bool, title: String, routes: [String] }
+struct Tunnel {
+    let name: String, up: Bool, title: String, routes: [String], handshake: Int?, upFor: Int
+    /// Up, but the peer has not answered for 3 minutes. wgctl sets a keepalive, so a reachable peer
+    /// answers at least every 2 minutes.
+    var silent: Bool { up && (handshake ?? upFor) > 180 }
+}
 
 @discardableResult
 func run(_ path: String, _ args: [String]) -> (ok: Bool, out: String) {
@@ -25,9 +32,19 @@ func run(_ path: String, _ args: [String]) -> (ok: Bool, out: String) {
 func tunnels() -> [Tunnel] {
     run("/usr/bin/sudo", ["-n", wgctl, "list"]).out.split(separator: "\n").compactMap {
         let f = $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-        return f.count == 4 ? Tunnel(name: f[0], up: f[1] == "up", title: f[2],
-                                     routes: f[3].split(separator: ",").map(String.init)) : nil
+        return f.count >= 6 ? Tunnel(name: f[0], up: f[1] == "up", title: f[2],
+                                     routes: f[3].split(separator: ",").map(String.init),
+                                     handshake: Int(f[4]), upFor: Int(f[5]) ?? 0) : nil
     }
+}
+
+/// "answered 20 s ago", "connecting …" or "no answer for 4 min"
+func status(_ t: Tunnel) -> String? {
+    guard t.up else { return nil }
+    func ago(_ s: Int) -> String { s < 120 ? "\(s) s" : L("\(s / 60) min", "\(s / 60) Min.") }
+    if t.silent { return L("no answer for \(ago(t.handshake ?? t.upFor))", "seit \(ago(t.handshake ?? t.upFor)) keine Antwort") }
+    guard let h = t.handshake else { return L("connecting …", "verbindet …") }
+    return L("answered \(ago(h)) ago", "Antwort vor \(ago(h))")
 }
 
 /// Profiles connected in the official WireGuard app (scutil shortens long names).
@@ -57,6 +74,11 @@ func overlaps(_ a: [String], _ b: [String]) -> Bool {
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var busy = false
+    var current: [Tunnel] = []
+    var autoRenew: Bool {
+        get { UserDefaults.standard.bool(forKey: "autoRenew") }
+        set { UserDefaults.standard.set(newValue, forKey: "autoRenew") }
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let menu = NSMenu()
@@ -64,14 +86,32 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         item.menu = menu
         setIcon(tunnels())
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.poll() }
     }
 
     func setIcon(_ list: [Tunnel]) {
+        if !busy { current = list }
         let active = list.filter(\.up)
         item.button?.image = NSImage(systemSymbolName: busy ? "arrow.triangle.2.circlepath"
+                                     : active.contains(where: \.silent) ? "exclamationmark.shield.fill"
                                      : active.isEmpty ? "shield" : "lock.shield.fill",
                                      accessibilityDescription: "WireGuard")
         item.button?.title = active.count > 1 ? "\(active.count)" : ""
+    }
+
+    /// While a tunnel is up: update the icon every minute and, if enabled, look up the addresses
+    /// of silent servers again (wgctl renew changes nothing if a name does not resolve).
+    func poll() {
+        guard !busy, current.contains(where: \.up) else { return }
+        let renew = autoRenew
+        DispatchQueue.global().async {
+            var list = tunnels()
+            if renew, list.contains(where: \.silent) {
+                for t in list where t.silent { run("/usr/bin/sudo", ["-n", wgctl, "renew", t.name]) }
+                list = tunnels()
+            }
+            DispatchQueue.main.async { if !self.busy { self.setIcon(list) } }
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -79,8 +119,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setIcon(list)
         menu.removeAllItems()
         if list.isEmpty {
-            menu.addItem(withTitle: L("No tunnels: run install.sh", "Keine Tunnel: install.sh ausführen"),
-                         action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(withTitle: L("No tunnels yet", "Noch keine Tunnel"), action: nil, keyEquivalent: "").isEnabled = false
         }
         for t in list {
             let mi = menu.addItem(withTitle: t.title, action: #selector(toggle), keyEquivalent: "")
@@ -89,20 +128,37 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             mi.state = t.up ? .on : .off
             mi.isEnabled = !busy
             mi.toolTip = t.routes.joined(separator: ", ")
+            if let s = status(t) {
+                let a = NSMutableAttributedString(string: t.title + "   ", attributes: [.font: NSFont.menuFont(ofSize: 0)])
+                a.append(NSAttributedString(string: s, attributes: [
+                    .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
+                    .foregroundColor: t.silent ? NSColor.systemOrange : NSColor.secondaryLabelColor]))
+                mi.attributedTitle = a
+            }
             if !t.up, inApp.contains(where: { t.title.hasPrefix($0) }) {
                 mi.isEnabled = false
                 mi.toolTip = L("Connected in the WireGuard app", "In der WireGuard-App verbunden")
             }
         }
         menu.addItem(.separator())
-        let all = menu.addItem(withTitle: L("Disconnect all", "Alle trennen"), action: #selector(downAll), keyEquivalent: "")
-        all.target = self
-        all.isEnabled = !busy && list.contains(where: \.up)
-        let login = menu.addItem(withTitle: L("Open at login", "Beim Anmelden öffnen"), action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        add(menu, L("Import Tunnels …", "Tunnel importieren …"), #selector(importTunnels)).isEnabled = !busy
+        add(menu, L("Disconnect All", "Alle trennen"), #selector(downAll)).isEnabled = !busy && list.contains(where: \.up)
+        menu.addItem(.separator())
+        let renew = add(menu, L("Reconnect Automatically", "Automatisch neu verbinden"), #selector(toggleRenew))
+        renew.state = autoRenew ? .on : .off
+        renew.toolTip = L("If a server stops answering, look up its address again (for dynamic IP addresses)",
+                          "Antwortet ein Server nicht mehr, seine Adresse neu nachschlagen (für wechselnde IP-Adressen)")
+        add(menu, L("Open at Login", "Beim Anmelden öffnen"), #selector(toggleLogin)).state =
+            SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: L("Quit", "Beenden"), action: #selector(NSApplication.terminate), keyEquivalent: "q")
+    }
+
+    @discardableResult
+    func add(_ menu: NSMenu, _ title: String, _ action: Selector) -> NSMenuItem {
+        let mi = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        mi.target = self
+        return mi
     }
 
     @objc func toggle(_ sender: NSMenuItem) {
@@ -133,6 +189,50 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
+
+    /// Copies .conf files or the .conf files in a WireGuard export (.zip) to /etc/wireguard. macOS asks
+    /// for the administrator password: the passwordless sudo rule does not allow "wgctl import".
+    @objc func importTunnels() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.zip] + [UTType(filenameExtension: "conf")].compactMap { $0 }
+        panel.message = L("WireGuard profiles (.conf) or an export from the WireGuard app (.zip)",
+                          "WireGuard-Profile (.conf) oder ein Export aus der WireGuard-App (.zip)")
+        guard panel.runModal() == .OK else { return }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var files: [String] = [], zip = false
+        for (n, url) in panel.urls.enumerated() {
+            guard url.pathExtension.lowercased() == "zip" else { files.append(url.path); continue }
+            let dir = tmp.appendingPathComponent("\(n)").path
+            run("/usr/bin/ditto", ["-x", "-k", url.path, dir])
+            let found = FileManager.default.enumerator(atPath: dir)?.compactMap { $0 as? String } ?? []
+            files += found.filter { $0.hasSuffix(".conf") }.map { dir + "/" + $0 }
+            zip = true
+        }
+        guard !files.isEmpty else {
+            try? FileManager.default.removeItem(at: tmp)
+            return alert(L("No WireGuard profiles found.", "Keine WireGuard-Profile gefunden."))
+        }
+        let prompt = L("Multitunnel wants to import WireGuard tunnels.", "Multitunnel möchte WireGuard-Tunnel importieren.")
+        let script = ["on run argv", "set c to \"\(wgctl) import\"",
+                      "repeat with f in argv", "set c to c & \" \" & quoted form of (f as text)", "end repeat",
+                      "do shell script c with prompt \"\(prompt)\" with administrator privileges without altering line endings",
+                      "end run"]
+        DispatchQueue.global().async {
+            let r = run("/usr/bin/osascript", script.flatMap { ["-e", $0] } + files)
+            try? FileManager.default.removeItem(at: tmp)
+            let list = tunnels()
+            DispatchQueue.main.async {
+                self.setIcon(list)
+                if r.out.contains("(-128)") { return }  // cancelled
+                self.alert(r.out + (zip && r.ok ? "\n\n" + L("Delete the zip file now: it contains your private keys.",
+                                                             "Lösche jetzt die ZIP-Datei: Sie enthält deine privaten Schlüssel.") : ""))
+            }
+        }
+    }
+
+    @objc func toggleRenew() { autoRenew.toggle() }
 
     @objc func toggleLogin() {
         let s = SMAppService.mainApp
