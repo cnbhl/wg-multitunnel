@@ -17,7 +17,8 @@ if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: BIN CON
   install -d -m 755 -o root -g wheel $OPT $OPT/bin
   install -m 755 -o root -g wheel $2/wg(:A) $2/wireguard-go(:A) wgctl $OPT/bin/
   for b in $OPT/bin/wg $OPT/bin/wireguard-go; do  # root must never load user-writable libraries
-    [[ -z $(otool -L $b | tail -n +2 | grep -Ev $'^\t/(usr/lib|System/Library)/') ]] || { rm -f $b; die "${b:t} links non-system libraries" }
+    l=$(otool -L $b | tail -n +2) && [[ -n $l && -z $(grep -Ev $'^\t/(usr/lib|System/Library)/' <<< $l) ]] ||
+      { rm -f $OPT/bin/wg $OPT/bin/wireguard-go; die "${b:t} links non-system libraries" }
   done
   install -d -m 700 -o root -g wheel /etc/wireguard
   for f in $3/*.conf(N); do  # never replace a profile: it holds the only copy of its private key
@@ -62,7 +63,7 @@ cat > $C/Info.plist <<'EOF'
   <key>CFBundleName</key><string>Multitunnel</string>
   <key>CFBundleExecutable</key><string>Multitunnel</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleShortVersionString</key><string>0.1.1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>

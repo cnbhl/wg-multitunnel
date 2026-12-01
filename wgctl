@@ -12,7 +12,7 @@ zmodload zsh/system
 
 die() { print -u2 -r -- "wgctl: $*"; exit 1 }
 (( EUID == 0 )) || die "must run as root"
-UNDO=()   # removed when wgctl fails or is interrupted; removing a control socket stops its wireguard-go
+UNDO=() STOP=0   # UNDO: removed when wgctl fails or is interrupted; removing a control socket stops its wireguard-go
 trap 'rm -f $UNDO' EXIT
 trap 'exit 1' INT TERM HUP
 
@@ -53,28 +53,34 @@ iface() {
 }
 
 up() {
-  local i a r f g
+  local i a r f g k
   parse $1; lock $1
   if iface $1 >/dev/null; then return 0; fi
   (( $#ROUTES )) || die "$1 only has a default route; full tunnels are not supported"
+  [[ -z ${ADDRS:#[0-9A-Fa-f:.]##(|/<->)} ]] || die "invalid Address in $1"
   UNDO=($RUN/.$1 $RUN/.$1.err)
+  trap 'STOP=1' INT TERM HUP   # a signal has to wait until the new socket is in UNDO
   WG_TUN_NAME_FILE=$RUN/.$1 wireguard-go utun </dev/null >$RUN/.$1.err 2>&1 || die "wireguard-go: $(<$RUN/.$1.err)"
   i=$(<$RUN/.$1); rm -f $UNDO
   UNDO=($SOCK/$i.sock)
+  trap 'exit 1' INT TERM HUP
+  (( ! STOP )) || exit 1
   print -rn -- $WGCONF | wg setconf $i /dev/stdin   # the private key never touches the disk
   for a in $ADDRS; do
     if [[ $a == *:* ]]; then ifconfig $i inet6 $a alias; else ifconfig $i inet $a ${a%/*} alias; fi
   done
   ifconfig $i mtu $MTU up
   # A network that is already routed elsewhere (e.g. the same LAN range in a foreign Wi-Fi) would
-  # silently bypass the tunnel, so every route is checked; "add" fails harmlessly if it exists on $i.
+  # silently bypass the tunnel, so each route must now exist on $i; "add" fails harmlessly if it
+  # already does. The lookup needs the prefix: without it, route guesses a mask for 192.168.0.0.
   for r in $ROUTES; do
     f=-inet${${(M)r:#*:*}:+6}
     route -q -n add $f $r -interface $i >/dev/null 2>&1 || true
-    g=$(route -n get $f ${r%/*} 2>/dev/null | sed -n 's/^ *interface: //p') || true
+    g=$(route -n get $f $r 2>/dev/null | sed -n 's/^ *interface: //p') || true
     [[ $g == $i ]] || die "$1 not started: $r is already routed via ${g:-nothing}"
   done
-  print -r -- "$i $(wg show $i public-key)" > $RUN/$1.if
+  k=$(wg show $i public-key)
+  print -r -- "$i $k" > $RUN/$1.if
   UNDO=()
 }
 

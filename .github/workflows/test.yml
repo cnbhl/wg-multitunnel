@@ -13,10 +13,11 @@ jobs:
         run: |
           p() {  # p FILE ALLOWEDIPS: profile with a fresh key pair
             key=$(wg genkey)
-            printf '[Interface]\nPrivateKey = %s\nAddress = 10.99.0.2/32\nDNS = 10.99.0.1\n[Peer]\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = 192.0.2.1:51820\n' \
+            printf '[Interface]\nPrivateKey = %s\nAddress = 10.99.0.2/32, fd00:99::2/64\nDNS = 10.99.0.1\n[Peer]\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = 192.0.2.1:51820\n' \
               "$key" "$(echo "$key" | wg pubkey)" "$2" > "$1"
           }
-          p "Test Tunnel.conf" "10.99.0.0/24, 0.0.0.0/0"
+          # 198.18.0.0/24: "route get" without a prefix would guess /16 for this address
+          p "Test Tunnel.conf" "10.99.0.0/24, 198.18.0.0/24, fd00:99::/64, 0.0.0.0/0, ::/0"
           p clash.conf 10.98.0.0/24
           ./install.sh "Test Tunnel.conf" clash.conf
       - name: Connect and disconnect
@@ -24,14 +25,17 @@ jobs:
           w() { sudo -n /opt/wg-multitunnel/bin/wgctl "$@"; }
           st() { w list | awk -F'\t' -v n="$1" '$1 == n { print $2 "|" $3 "|" $4 }'; }
           procs() { pgrep -x wireguard-go | wc -l | tr -d ' '; }
-          via() { route -n get "$1" 2>/dev/null | awk '/interface:/ { print $2 }'; }
-          test "$(st test-tunnel)" = "down|Test Tunnel|10.99.0.0/24"
+          via() { route -n get "$@" 2>/dev/null | awk '/interface:/ { print $2 }'; }
+          nets="10.99.0.0/24,198.18.0.0/24,fd00:99::/64"
+          test "$(st test-tunnel)" = "down|Test Tunnel|$nets"
           w up test-tunnel & w up test-tunnel; wait     # the lock allows only one wireguard-go
           test "$(procs)" = 1
-          test "$(st test-tunnel)" = "up|Test Tunnel|10.99.0.0/24"
-          case "$(via 10.99.0.1)" in utun*) ;; *) echo "no route through the tunnel"; exit 1 ;; esac
+          test "$(st test-tunnel)" = "up|Test Tunnel|$nets"
+          for a in 10.99.0.1 198.18.0.1 "-inet6 fd00:99::1"; do
+            case "$(via $a)" in utun*) ;; *) echo "$a is not routed through the tunnel"; exit 1 ;; esac
+          done
           sudo pkill -9 -x wireguard-go; sleep 1        # a crashed tunnel must not show as connected
-          test "$(st test-tunnel)" = "down|Test Tunnel|10.99.0.0/24"
+          test "$(st test-tunnel)" = "down|Test Tunnel|$nets"
           w up test-tunnel
           w down test-tunnel
           test "$(procs)" = 0

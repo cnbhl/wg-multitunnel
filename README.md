@@ -52,9 +52,11 @@ Multitunnel.app ──sudo -n──▶ /opt/wg-multitunnel/bin/wgctl ──▶ w
   macOS tools. `wgctl` is a `zsh -f` script, so it reads no user startup files.
 - Profiles contain private keys and are readable by root only (`/etc/wireguard`, mode 600).
 - `wgctl` accepts only names of existing profiles and never writes a private key to disk.
-- Every route is checked after it is set. If a network is already routed elsewhere, for example
-  because a foreign Wi-Fi uses the same address range as your home network, the tunnel is not started
-  instead of quietly sending that traffic to the local network.
+- When a tunnel starts, `wgctl` checks that each of its routes exists on the tunnel. If the same
+  network is already routed elsewhere, for example because a foreign Wi-Fi uses the address range of
+  your home network, the tunnel is not started instead of quietly sending that traffic to the local
+  network. A smaller local network inside a tunnel's range still wins: with a `10.0.0.0/8` tunnel in
+  a `10.5.5.0/24` Wi-Fi, `10.5.5.x` stays local.
 - Any program running as your user can connect, disconnect and list tunnels (names and routes,
   never keys).
 - Only import profiles you trust: `AllowedIPs` decides what goes through a tunnel, and a profile with
@@ -70,6 +72,10 @@ Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 - **No DNS.** `DNS =` lines are ignored. If a name resolves to a private address and your router
   hides such answers (DNS rebind protection), add a resolver for that domain, for example:
   `printf 'nameserver 9.9.9.9\n' | sudo tee /etc/resolver/example.com`
+- If a tunnel is refused because your local network uses the same range, narrow `AllowedIPs` in
+  `/etc/wireguard/NAME.conf` to the remote subnet you need, for example `192.168.178.0/24`.
+- Every profile in `/etc/wireguard` is listed, also ones written for `wg-quick`; their `PostUp` and
+  similar scripts are not run.
 - Endpoint host names are resolved once when a tunnel starts.
 - IPv6 routes are set, but the overlap check only looks at IPv4.
 
