@@ -1,0 +1,72 @@
+# wg-multitunnel
+
+A tiny macOS menu bar app that keeps **several WireGuard® tunnels connected at the same time**.
+The official WireGuard app for macOS only allows one active tunnel; Multitunnel lets you reach
+`10.1.0.1` through one server and `172.20.0.1` through another, side by side.
+
+About 350 lines in total: a Swift menu bar app, a zsh helper and an installer, readable in a few minutes.
+
+![menu](https://img.shields.io/badge/macOS-13%2B-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+
+## Install
+
+```sh
+brew install wireguard-tools        # provides wg and wireguard-go
+git clone https://github.com/cnbhl/wg-multitunnel && cd wg-multitunnel
+./install.sh ~/Downloads/WireGuard-export.zip   # or .conf files or a folder
+```
+
+The installer builds the app with the Xcode Command Line Tools (`xcode-select --install`), copies it to
+`~/Applications/Multitunnel.app` and asks for your administrator password once. To export your
+tunnels from the WireGuard app, use *Export tunnels to zip*. Run `./install.sh` again to update or to
+import more profiles, and `./install.sh --uninstall` to remove everything except your profiles.
+
+## Use
+
+Click the shield in the menu bar and tick the tunnels you want. Hover over a tunnel to see its routes.
+
+- Tunnels that route the same addresses are switched over: connecting one disconnects the other.
+- A profile that is connected in the official WireGuard app is greyed out; disconnect it there first,
+  because both would use the same key.
+- *Open at login* starts Multitunnel with your Mac.
+
+## How it works
+
+```
+Multitunnel.app ──sudo -n──▶ /opt/wg-multitunnel/bin/wgctl ──▶ wireguard-go + wg setconf + ifconfig/route
+   (your user)                   (root, list | up | down | down-all)        profiles: /etc/wireguard/*.conf
+```
+
+- `wgctl` starts one `wireguard-go` per tunnel, applies the keys and peers with `wg setconf`, sets the
+  addresses and adds a route for each `AllowedIPs` network. Stopping removes the control socket;
+  `wireguard-go` exits and the interface and its routes disappear.
+- It does not use `wg-quick`, so the profiles run without bash 4 and without `PostUp` scripts.
+
+## Security
+
+- `/etc/sudoers.d/wg-multitunnel` lets your user run `wgctl` without a password, nothing else.
+- Everything that runs as root is owned by root: `wgctl`, copies of `wg` and `wireguard-go` in
+  `/opt/wg-multitunnel/bin` (the installer refuses binaries that link non-system libraries) and
+  macOS tools. `wgctl` is a `zsh -f` script, so it reads no user startup files.
+- Profiles contain private keys and are readable by root only (`/etc/wireguard`, mode 600).
+- `wgctl` accepts only names of existing profiles.
+
+## Limitations
+
+- **Split tunnels only.** Default routes (`0.0.0.0/0`, `::/0`) are skipped, so profiles exported from a
+  FRITZ!Box work as split tunnels. A profile that has nothing else is refused.
+- **No DNS.** `DNS =` lines are ignored. If a name resolves to a private address and your router
+  hides such answers (DNS rebind protection), add a resolver for that domain, for example:
+  `printf 'nameserver 9.9.9.9\n' | sudo tee /etc/resolver/example.com`
+- Endpoint host names are resolved once when a tunnel starts.
+- IPv6 routes are set, but the overlap check only looks at IPv4.
+
+## Related projects
+
+- [WireGuide](https://github.com/korjwl1/wireguide): full client with multi-tunnel support and a kill switch.
+- [WireGuardStatusbar](https://github.com/aequitas/macos-menubar-wireguard): menu bar wrapper around `wg-quick`.
+
+## License
+
+MIT. "WireGuard" and the "WireGuard" logo are registered trademarks of Jason A. Donenfeld.
+This project is not affiliated with or endorsed by the WireGuard project.

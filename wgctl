@@ -1,0 +1,95 @@
+#!/bin/zsh -f
+# wgctl: starts and stops WireGuard split tunnels from /etc/wireguard. Runs as root via sudo.
+#   wgctl list | up NAME | down NAME | down-all
+# Calls only root-owned copies of wg and wireguard-go plus macOS tools; zsh -f reads no user files.
+# Default routes (0.0.0.0/0, ::/0) and DNS settings in a profile are ignored.
+emulate -R zsh
+setopt err_exit no_unset pipe_fail extended_glob
+umask 077
+export PATH=/opt/wg-multitunnel/bin:/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+CONF=/etc/wireguard RUN=/var/run/wg-multitunnel SOCK=/var/run/wireguard
+
+die() { print -u2 -r -- "wgctl: $*"; exit 1 }
+(( EUID == 0 )) || die "must run as root"
+
+check() { [[ $1 == [a-z0-9][a-z0-9_-]# && ${#1} -le 15 ]] || die "invalid tunnel name: $1" }
+
+# parse NAME: sets TITLE, ADDRS, ROUTES, MTU and WGCONF (the part "wg setconf" understands)
+parse() {
+  local line key val
+  check $1; [[ -f $CONF/$1.conf ]] || die "no profile $CONF/$1.conf"
+  TITLE=$1 ADDRS=() ROUTES=() MTU=1420 WGCONF=
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == '# Name:'* ]]; then TITLE=${${line#'# Name:'}## #}; continue; fi
+    line=${${${line%%\#*}##[[:space:]]#}%%[[:space:]]#}
+    if [[ -z $line ]]; then continue; fi
+    if [[ $line == \[*\] ]]; then WGCONF+=$line$'\n'; continue; fi
+    key=${${line%%=*}%%[[:space:]]#} val=${${line#*=}//[[:space:]]/}
+    case ${key:l} in
+      address) ADDRS+=(${(s:,:)val}) ;;
+      mtu) MTU=$val ;;
+      dns|table|preup|postup|predown|postdown|saveconfig) ;;
+      *) WGCONF+="$key = $val"$'\n'
+         if [[ ${key:l} == allowedips ]]; then ROUTES+=(${${(s:,:)val}:#(0.0.0.0/0|::/0)}); fi ;;
+    esac
+  done < $CONF/$1.conf
+  ROUTES=(${(u)ROUTES})
+  [[ $MTU == <-> ]] || die "invalid MTU in $1"
+}
+
+# iface NAME: prints the utun of a running tunnel, fails otherwise
+iface() {
+  local i
+  [[ -f $RUN/$1.if ]] && i=$(<$RUN/$1.if) && [[ $i == utun<-> && -S $SOCK/$i.sock ]] && ifconfig $i >/dev/null 2>&1 && print $i
+}
+
+up() {
+  local i a r
+  parse $1
+  if iface $1 >/dev/null; then return 0; fi
+  (( $#ROUTES )) || die "$1 only has a default route; full tunnels are not supported"
+  mkdir -p $RUN
+  WG_TUN_NAME_FILE=$RUN/.$1 wireguard-go utun </dev/null >$RUN/.$1.err 2>&1 || die "wireguard-go: $(<$RUN/.$1.err)"
+  i=$(<$RUN/.$1); rm -f $RUN/.$1 $RUN/.$1.err
+  print $i > $RUN/$1.if
+  trap "rm -f $SOCK/$i.sock $RUN/$1.if $RUN/.$1.conf" ZERR   # on any error: stop wireguard-go again
+  print -rn -- $WGCONF > $RUN/.$1.conf
+  wg setconf $i $RUN/.$1.conf
+  rm -f $RUN/.$1.conf
+  for a in $ADDRS; do
+    if [[ $a == *:* ]]; then ifconfig $i inet6 $a alias; else ifconfig $i inet $a ${a%/*} alias; fi
+  done
+  ifconfig $i mtu $MTU up
+  for r in $ROUTES; do
+    route -q -n add -inet${${(M)r:#*:*}:+6} $r -interface $i >/dev/null 2>&1 || true   # may exist already
+  done
+}
+
+# wireguard-go exits when its socket is removed; the utun and its routes disappear with it
+down() {
+  local i
+  check $1
+  if i=$(iface $1); then
+    rm -f $SOCK/$i.sock
+    repeat 50 { ifconfig $i >/dev/null 2>&1 || break; sleep 0.1 }
+  fi
+  rm -f $RUN/$1.if
+}
+
+list() {
+  local f n
+  for f in $CONF/*.conf(N); do
+    n=${f:t:r}
+    if [[ $n != [a-z0-9][a-z0-9_-]# || ${#n} -gt 15 ]]; then continue; fi
+    parse $n
+    print -r -- "$n"$'\t'"$(iface $n >/dev/null && print up || print down)"$'\t'"$TITLE"$'\t'"${(j:,:)ROUTES}"
+  done
+}
+
+case ${1:-}:$# in
+  list:1) list ;;
+  up:2) up $2 ;;
+  down:2) down $2 ;;
+  down-all:1) for f in $RUN/*.if(N); do down ${f:t:r}; done ;;
+  *) die "usage: wgctl list | up NAME | down NAME | down-all" ;;
+esac
