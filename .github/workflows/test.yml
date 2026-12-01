@@ -22,6 +22,7 @@ jobs:
           ./install.sh "Test Tunnel.conf" clash.conf
       - name: Connect and disconnect
         run: |
+          set -x
           w() { sudo -n /opt/wg-multitunnel/bin/wgctl "$@"; }
           st() { w list | awk -F'\t' -v n="$1" '$1 == n { print $2 "|" $3 "|" $4 }'; }
           procs() { pgrep -x wireguard-go | wc -l | tr -d ' '; }
