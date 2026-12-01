@@ -37,7 +37,8 @@ jobs:
           done
           # status: no handshake yet (the endpoint is a documentation address), seconds since "up"
           w list | awk -F'\t' '$1 == "test-tunnel" && NF == 6 && $5 == "" && $6 ~ /^[0-9]+$/ { ok = 1 } END { exit !ok }'
-          sudo /opt/wg-multitunnel/bin/wg show all persistent-keepalive | grep 25   # added by wgctl
+          sudo /opt/wg-multitunnel/bin/wg show all dump   # the peer line ends with keepalive 25 (added by wgctl)
+          sudo /opt/wg-multitunnel/bin/wg show all dump | awk -F'\t' 'NF == 9 && $9 == 25 { ok = 1 } END { exit !ok }'
           w renew test-tunnel
           sudo pkill -9 -x wireguard-go; sleep 1        # a crashed tunnel must not show as connected
           test "$(st test-tunnel)" = "down|Test Tunnel|$nets"
