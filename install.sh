@@ -8,13 +8,17 @@ D=${0:A:h}
 OPT=/opt/wg-multitunnel RULE=/etc/sudoers.d/wg-multitunnel APP=~/Applications/Multitunnel.app
 die() { print -u2 -r -- "install.sh: $*"; exit 1 }
 
-if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: BIN [PROFILE...]
+if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: BIN keep|restart [PROFILE...]
   export PATH=/usr/bin:/bin:/usr/sbin:/sbin
   U=${SUDO_USER:-}
   [[ $U == [A-Za-z0-9._-]## && $U != root ]] || die "run as your normal user, without sudo"
+  [[ ${3:-} == (keep|restart) ]] || die "usage: --root BIN keep|restart [PROFILE...]"
   [[ ! -e /opt || -z $(find /opt -maxdepth 0 \( ! -user root -o -perm +022 \)) ]] || die "/opt must belong to root"
+  # keep: running tunnels go on with the old wireguard-go ("install" writes new files, it does not
+  # overwrite running ones); this needs an unchanged state format in /var/run/wg-multitunnel.
+  # restart: the old version stops its tunnels, they are reconnected at the end.
   up=()
-  if [[ -x $OPT/bin/wgctl ]]; then  # the old version stops its own tunnels; they are reconnected below
+  if [[ -x $OPT/bin/wgctl && $3 != keep ]]; then
     up=(${(f)"$($OPT/bin/wgctl list | awk -F'\t' '$2 == "up" { print $1 }')"}) || up=()
     $OPT/bin/wgctl down-all
   fi
@@ -25,7 +29,7 @@ if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: BIN [PR
       { rm -f $OPT/bin/wg $OPT/bin/wireguard-go; die "${b:t} links non-system libraries" }
   done
   w=$OPT/bin/wgctl
-  (( $# < 3 )) || $w import ${@:3}
+  (( $# < 4 )) || $w import ${@:4}
   r=$(mktemp)  # without password: everything except "import"
   print -r -- "$U ALL=(root) NOPASSWD: $w list, $w up *, $w down *, $w down-all, $w renew *" > $r
   visudo -cqf $r || die "sudoers rule rejected by visudo"
@@ -55,8 +59,10 @@ trap 'rm -rf $T' EXIT
 
 # Build the app
 C=$T/Multitunnel.app/Contents
-mkdir -p $C/MacOS
+mkdir -p $C/MacOS $C/Resources
 swiftc -O -swift-version 5 -target $(uname -m)-apple-macos13.0 $D/Multitunnel.swift -o $C/MacOS/Multitunnel
+$C/MacOS/Multitunnel --iconset $T/AppIcon.iconset
+iconutil -c icns $T/AppIcon.iconset -o $C/Resources/AppIcon.icns
 cat > $C/Info.plist <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -64,6 +70,7 @@ cat > $C/Info.plist <<'EOF'
   <key>CFBundleIdentifier</key><string>io.github.cnbhl.wg-multitunnel</string>
   <key>CFBundleName</key><string>Multitunnel</string>
   <key>CFBundleExecutable</key><string>Multitunnel</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.3</string>
   <key>NSHumanReadableCopyright</key><string>© 2026 cnbhl · MIT License</string>
@@ -81,8 +88,17 @@ for src in "$@"; do
   else files+=(${src:A}); fi
 done
 
+# Connected tunnels keep running unless the user answers "n"; without a terminal they keep running
+mode=keep
+up=(${(f)"$(sudo -n $OPT/bin/wgctl list 2>/dev/null | awk -F'\t' '$2 == "up" { print $1 }')"}) || up=()
+if (( $#up )); then
+  print -n "Keep the connected tunnels running (${(j:, :)up})? n: reconnect them with the new version [Y/n] "
+  read -r ans || ans=
+  [[ $ans != [nN]* ]] || mode=restart
+fi
+
 print "Administrator password for the setup in $OPT, /etc/wireguard and $RULE:"
-sudo /bin/zsh -f ${0:A} --root $BIN $files
+sudo /bin/zsh -f ${0:A} --root $BIN $mode $files
 
 pkill -x Multitunnel || true
 rm -rf $APP

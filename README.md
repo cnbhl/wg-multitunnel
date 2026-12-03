@@ -19,8 +19,9 @@ git clone https://github.com/cnbhl/wg-multitunnel && cd wg-multitunnel
 The installer builds the app with the Xcode Command Line Tools (`xcode-select --install`), copies it to
 `~/Applications/Multitunnel.app` and asks for your administrator password once. To export your
 tunnels from the WireGuard app, use *Export tunnels to zip*, and **delete the zip after the import**:
-it holds your private keys in plain text. To update, run `git pull && ./install.sh`; tunnels that
-were connected are connected again afterwards.
+it holds your private keys in plain text. To update, run `git pull && ./install.sh`. It asks
+whether connected tunnels keep running (the default) or are reconnected with the new version;
+reconnecting briefly interrupts open connections such as network drives.
 `./install.sh --uninstall` removes everything except your profiles.
 
 ### What you download and how much space it takes

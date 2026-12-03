@@ -19,6 +19,7 @@ jobs:
           p "Test Tunnel.conf" "10.99.0.0/24, 198.18.0.0/24, fd00:99::/64, 0.0.0.0/0, ::/0"
           p clash.conf 10.98.0.0/24
           ./install.sh "Test Tunnel.conf" clash.conf
+          test -s ~/Applications/Multitunnel.app/Contents/Resources/AppIcon.icns
       - name: Connect and disconnect
         run: |
           set -x
@@ -52,18 +53,24 @@ jobs:
           if sudo -n /opt/wg-multitunnel/bin/wgctl up clash; then echo "clashing route accepted"; exit 1; fi
           sleep 1
           test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 0
-      - name: Reinstall keeps existing profiles and reconnects tunnels
+      - name: Reinstall keeps existing profiles and running tunnels
         run: |
           w() { sudo -n /opt/wg-multitunnel/bin/wgctl "$@"; }
           w up test-tunnel
+          pid=$(pgrep -x wireguard-go)
           printf '[Interface]\n' > clash.conf
-          ./install.sh clash.conf > out.txt
+          ./install.sh clash.conf < /dev/null > out.txt     # no answer: tunnels keep running
           cat out.txt
           grep 'clash exists in /etc/wireguard, not replaced' out.txt
           sudo grep 10.98.0.0/24 /etc/wireguard/clash.conf
           w list | grep $'^test-tunnel\tup\t'
           w list | grep $'^clash\tdown\t'
+          test "$(pgrep -x wireguard-go)" = "$pid"
+          echo n | ./install.sh > out.txt                   # "n": reconnected with the new version
+          cat out.txt
+          w list | grep $'^test-tunnel\tup\t'
           test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 1
+          test "$(pgrep -x wireguard-go)" != "$pid"
           w down test-tunnel
       - name: Import needs the administrator password
         run: |

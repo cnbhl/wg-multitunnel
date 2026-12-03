@@ -259,13 +259,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         text.append(NSAttributedString(string: L("Instructions on GitHub", "Anleitung auf GitHub"), attributes: [
             .font: font, .paragraphStyle: center,
             .link: URL(string: repo + "#readme")!]))
-        let icon = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 48, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(hierarchicalColor: .controlAccentColor)))
-        var options: [NSApplication.AboutPanelOptionKey: Any] = [.credits: text]
-        if let icon { options[.applicationIcon] = icon }
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(options: options)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: text])
     }
 
     /// Asks GitHub for the latest release, only when the user clicks. Installs nothing: updating means
@@ -314,6 +309,39 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.informativeText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         a.runModal()
     }
+}
+
+/// The app icon, 1024 units: a white shield on a blue rounded square in the macOS icon grid.
+func drawIcon() {
+    let path = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
+    let blue = NSColor(srgbRed: 0.04, green: 0.36, blue: 0.86, alpha: 1)
+    NSGradient(starting: NSColor(srgbRed: 0.33, green: 0.64, blue: 1, alpha: 1), ending: blue)?.draw(in: path, angle: -90)
+    guard let s = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 470, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [blue, .white]))) else { return }
+    s.draw(in: NSRect(x: 512 - s.size.width / 2, y: 512 - s.size.height / 2, width: s.size.width, height: s.size.height))
+}
+
+/// "Multitunnel --iconset DIR" writes the PNG files for iconutil; install.sh builds AppIcon.icns from them.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--iconset" {
+    let dir = CommandLine.arguments[2]
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    for base in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let px = base * scale
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
+                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSGraphicsContext.current?.cgContext.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024)
+            drawIcon()
+            NSGraphicsContext.restoreGraphicsState()
+            try rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: "\(dir)/icon_\(base)x\(base)\(scale == 2 ? "@2x" : "").png"))
+        }
+    }
+    exit(0)
 }
 
 let app = NSApplication.shared
