@@ -165,7 +165,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         add(menu, L("Check for Updates …", "Nach Updates suchen …"), #selector(checkForUpdates))
         add(menu, L("About Multitunnel", "Über Multitunnel"), #selector(about))
-        menu.addItem(withTitle: L("Quit", "Beenden"), action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        // own action: macOS 26 puts an icon in front of the standard "terminate:" item, which indents the section
+        add(menu, L("Quit", "Beenden"), #selector(quit)).keyEquivalent = "q"
     }
 
     @discardableResult
@@ -296,6 +297,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }.resume()
     }
+
+    @objc func quit() { NSApp.terminate(nil) }
 
     @objc func toggleRenew() { autoRenew.toggle() }
 
