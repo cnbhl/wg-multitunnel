@@ -151,6 +151,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, L("Open at Login", "Beim Anmelden öffnen"), #selector(toggleLogin)).state =
             SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
+        add(menu, L("About Multitunnel", "Über Multitunnel"), #selector(about))
         menu.addItem(withTitle: L("Quit", "Beenden"), action: #selector(NSApplication.terminate), keyEquivalent: "q")
     }
 
@@ -230,6 +231,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                              "Lösche jetzt die ZIP-Datei: Sie enthält deine privaten Schlüssel.") : ""))
             }
         }
+    }
+
+    /// Standard About panel: version, a short description and a link to the README.
+    @objc func about() {
+        let center = NSMutableParagraphStyle()
+        center.alignment = .center
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let text = NSMutableAttributedString(
+            string: L("Several WireGuard tunnels at the same time.\n", "Mehrere WireGuard-Tunnel gleichzeitig.\n"),
+            attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: center])
+        text.append(NSAttributedString(string: L("Instructions on GitHub", "Anleitung auf GitHub"), attributes: [
+            .font: font, .paragraphStyle: center,
+            .link: URL(string: "https://github.com/cnbhl/wg-multitunnel#readme")!]))
+        let icon = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 48, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(hierarchicalColor: .controlAccentColor)))
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [.credits: text]
+        if let icon { options[.applicationIcon] = icon }
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: options)
     }
 
     @objc func toggleRenew() { autoRenew.toggle() }

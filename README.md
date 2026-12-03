@@ -45,10 +45,13 @@ Click the shield in the menu bar and tick the tunnels you want. Hover over a tun
 - Tunnels that route the same addresses are switched over: connecting one disconnects the other.
 - A profile that is connected in the official WireGuard app is greyed out; disconnect it there first,
   because both would use the same key.
-- *Reconnect Automatically* (off by default): if a server stops answering, Multitunnel looks up its
-  host name again every minute. This helps when a server with a dynamic IP address, such as a
-  FRITZ!Box with MyFRITZ, gets a new address.
+- *Reconnect Automatically* (off by default): if the server of a connected tunnel stops answering,
+  Multitunnel looks up its host name again every minute. This helps when a server with a dynamic IP
+  address, such as a FRITZ!Box with MyFRITZ, gets a new address. It does not connect any tunnel by itself.
 - *Open at Login* starts Multitunnel with your Mac.
+- Tunnels keep running when you quit Multitunnel. After a restart of your Mac, all tunnels are
+  disconnected; tick them again.
+- *About Multitunnel* shows the version and links to this page.
 
 ## How it works
 

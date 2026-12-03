@@ -61,6 +61,7 @@ cat > $C/Info.plist <<'EOF'
   <key>CFBundleExecutable</key><string>Multitunnel</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.2</string>
+  <key>NSHumanReadableCopyright</key><string>© 2026 cnbhl · MIT License</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
