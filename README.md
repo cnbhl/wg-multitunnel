@@ -4,7 +4,7 @@ A tiny macOS menu bar app that keeps **several WireGuard® tunnels connected at 
 The official WireGuard app for macOS only allows one active tunnel; Multitunnel lets you reach
 `10.1.0.1` through one server and `172.20.0.1` through another, side by side.
 
-About 500 lines in total: a Swift menu bar app, a zsh helper and an installer, readable in a few minutes.
+About 600 lines in total: a Swift menu bar app, a zsh helper and an installer, readable in a few minutes.
 
 ![menu](https://img.shields.io/badge/macOS-13%2B-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
@@ -19,7 +19,8 @@ git clone https://github.com/cnbhl/wg-multitunnel && cd wg-multitunnel
 The installer builds the app with the Xcode Command Line Tools (`xcode-select --install`), copies it to
 `~/Applications/Multitunnel.app` and asks for your administrator password once. To export your
 tunnels from the WireGuard app, use *Export tunnels to zip*, and **delete the zip after the import**:
-it holds your private keys in plain text. Run `./install.sh` again to update.
+it holds your private keys in plain text. To update, run `git pull && ./install.sh`; tunnels that
+were connected are connected again afterwards.
 `./install.sh --uninstall` removes everything except your profiles.
 
 ### What you download and how much space it takes
@@ -31,7 +32,7 @@ it holds your private keys in plain text. Run `./install.sh` again to update.
 | `brew install wireguard-tools` | about 80 MB, of which `wg` and `wireguard-go` are 3 MB; the rest (bash, gettext, ncurses …) is for `wg-quick`, which Multitunnel does not use |
 | Xcode Command Line Tools, to build the app | about 2.7 GB, but Homebrew installs them anyway: if you have Homebrew, you have them |
 
-Measured with version 0.2 on Apple Silicon.
+Measured with version 0.3 on Apple Silicon.
 
 ## Use
 
@@ -51,6 +52,7 @@ Click the shield in the menu bar and tick the tunnels you want. Hover over a tun
 - *Open at Login* starts Multitunnel with your Mac.
 - Tunnels keep running when you quit Multitunnel. After a restart of your Mac, all tunnels are
   disconnected; tick them again.
+- *Check for Updates …* asks GitHub for the latest release, only when you click it. It installs nothing.
 - *About Multitunnel* shows the version and links to this page.
 
 ## How it works

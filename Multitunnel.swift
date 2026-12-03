@@ -6,8 +6,20 @@ import ServiceManagement
 import UniformTypeIdentifiers
 
 let wgctl = "/opt/wg-multitunnel/bin/wgctl"
+let repo = "https://github.com/cnbhl/wg-multitunnel"
+let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
 let german = Locale.preferredLanguages.first?.hasPrefix("de") == true
 func L(_ en: String, _ de: String) -> String { german ? de : en }
+
+/// True if version a is higher than b, e.g. "v0.10" > "0.9.1"
+func newer(_ a: String, than b: String) -> Bool {
+    func n(_ v: String) -> [Int] { v.drop { $0 == "v" }.split(separator: ".").map { Int($0) ?? 0 } }
+    var x = n(a), y = n(b)
+    let len = max(x.count, y.count)
+    x += Array(repeating: 0, count: len - x.count)
+    y += Array(repeating: 0, count: len - y.count)
+    return y.lexicographicallyPrecedes(x)
+}
 
 struct Tunnel {
     let name: String, up: Bool, title: String, routes: [String], handshake: Int?, upFor: Int
@@ -151,6 +163,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, L("Open at Login", "Beim Anmelden öffnen"), #selector(toggleLogin)).state =
             SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
+        add(menu, L("Check for Updates …", "Nach Updates suchen …"), #selector(checkForUpdates))
         add(menu, L("About Multitunnel", "Über Multitunnel"), #selector(about))
         menu.addItem(withTitle: L("Quit", "Beenden"), action: #selector(NSApplication.terminate), keyEquivalent: "q")
     }
@@ -244,7 +257,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: center])
         text.append(NSAttributedString(string: L("Instructions on GitHub", "Anleitung auf GitHub"), attributes: [
             .font: font, .paragraphStyle: center,
-            .link: URL(string: "https://github.com/cnbhl/wg-multitunnel#readme")!]))
+            .link: URL(string: repo + "#readme")!]))
         let icon = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 48, weight: .regular)
                 .applying(NSImage.SymbolConfiguration(hierarchicalColor: .controlAccentColor)))
@@ -252,6 +265,36 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let icon { options[.applicationIcon] = icon }
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: options)
+    }
+
+    /// Asks GitHub for the latest release, only when the user clicks. Installs nothing: updating means
+    /// running install.sh again, which asks for the administrator password.
+    @objc func checkForUpdates() {
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/cnbhl/wg-multitunnel/releases/latest")!,
+                             timeoutInterval: 15)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            let code = (response as? HTTPURLResponse)?.statusCode
+            DispatchQueue.main.async {
+                guard code == 200, let tag = json?["tag_name"] as? String else {
+                    return self.alert(L("Could not check for updates: ", "Konnte nicht nach Updates suchen: ")
+                                      + (error?.localizedDescription ?? "GitHub HTTP \(code ?? 0)"))
+                }
+                guard newer(tag, than: appVersion) else {
+                    return self.alert(L("Multitunnel \(appVersion) is up to date.", "Multitunnel \(appVersion) ist aktuell."))
+                }
+                NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert()
+                a.messageText = L("Multitunnel \(tag.drop { $0 == "v" }) is available", "Multitunnel \(tag.drop { $0 == "v" }) ist verfügbar")
+                a.informativeText = L("You have \(appVersion). To update, run in the project folder:",
+                                      "Du hast \(appVersion). Zum Aktualisieren im Projektordner ausführen:")
+                    + "\n\ngit pull && ./install.sh"
+                a.addButton(withTitle: L("Show Release", "Release anzeigen"))
+                a.addButton(withTitle: L("Later", "Später"))
+                if a.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: repo + "/releases/latest")!) }
+            }
+        }.resume()
     }
 
     @objc func toggleRenew() { autoRenew.toggle() }

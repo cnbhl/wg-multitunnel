@@ -52,12 +52,19 @@ jobs:
           if sudo -n /opt/wg-multitunnel/bin/wgctl up clash; then echo "clashing route accepted"; exit 1; fi
           sleep 1
           test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 0
-      - name: Reinstall keeps existing profiles
+      - name: Reinstall keeps existing profiles and reconnects tunnels
         run: |
+          w() { sudo -n /opt/wg-multitunnel/bin/wgctl "$@"; }
+          w up test-tunnel
           printf '[Interface]\n' > clash.conf
           ./install.sh clash.conf > out.txt
+          cat out.txt
           grep 'clash exists in /etc/wireguard, not replaced' out.txt
           sudo grep 10.98.0.0/24 /etc/wireguard/clash.conf
+          w list | grep $'^test-tunnel\tup\t'
+          w list | grep $'^clash\tdown\t'
+          test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 1
+          w down test-tunnel
       - name: Import needs the administrator password
         run: |
           rule=$(sudo cat /etc/sudoers.d/wg-multitunnel)

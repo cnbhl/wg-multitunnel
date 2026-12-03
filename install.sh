@@ -13,7 +13,11 @@ if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: BIN [PR
   U=${SUDO_USER:-}
   [[ $U == [A-Za-z0-9._-]## && $U != root ]] || die "run as your normal user, without sudo"
   [[ ! -e /opt || -z $(find /opt -maxdepth 0 \( ! -user root -o -perm +022 \)) ]] || die "/opt must belong to root"
-  [[ -x $OPT/bin/wgctl ]] && $OPT/bin/wgctl down-all  # the old version stops its own tunnels
+  up=()
+  if [[ -x $OPT/bin/wgctl ]]; then  # the old version stops its own tunnels; they are reconnected below
+    up=(${(f)"$($OPT/bin/wgctl list | awk -F'\t' '$2 == "up" { print $1 }')"}) || up=()
+    $OPT/bin/wgctl down-all
+  fi
   install -d -m 755 -o root -g wheel $OPT $OPT/bin
   install -m 755 -o root -g wheel $2/wg(:A) $2/wireguard-go(:A) $D/wgctl $OPT/bin/
   for b in $OPT/bin/wg $OPT/bin/wireguard-go; do  # root must never load user-writable libraries
@@ -27,6 +31,7 @@ if [[ ${1:-} == --root ]]; then  # second stage, started via sudo below: BIN [PR
   visudo -cqf $r || die "sudoers rule rejected by visudo"
   install -m 440 -o root -g wheel $r $RULE
   rm -f $r
+  for n in $up; do $w up $n || print -u2 -r -- "install.sh: $n not reconnected"; done
   exit 0
 fi
 
@@ -60,7 +65,7 @@ cat > $C/Info.plist <<'EOF'
   <key>CFBundleName</key><string>Multitunnel</string>
   <key>CFBundleExecutable</key><string>Multitunnel</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.2</string>
+  <key>CFBundleShortVersionString</key><string>0.3</string>
   <key>NSHumanReadableCopyright</key><string>© 2026 cnbhl · MIT License</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
