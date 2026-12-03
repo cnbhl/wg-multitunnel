@@ -109,6 +109,14 @@ Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 - [WireGuide](https://github.com/korjwl1/wireguide): full client with multi-tunnel support and a kill switch.
 - [WireGuardStatusbar](https://github.com/aequitas/macos-menubar-wireguard): menu bar wrapper around `wg-quick`.
 
+## Disclaimer
+
+**Use Multitunnel at your own risk.** It is provided "as is", without warranty of any kind, see
+[LICENSE](LICENSE). It runs parts of itself as root and changes your network routes. You are
+responsible for checking whether it is suitable and safe for your purpose, and for your profiles and
+keys. To the extent permitted by law, the author is not liable for any damage arising from its use,
+such as data loss, security incidents, network outages or lost profits.
+
 ## License
 
 MIT. "WireGuard" and the "WireGuard" logo are registered trademarks of Jason A. Donenfeld.

@@ -239,7 +239,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         center.alignment = .center
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         let text = NSMutableAttributedString(
-            string: L("Several WireGuard tunnels at the same time.\n", "Mehrere WireGuard-Tunnel gleichzeitig.\n"),
+            string: L("Several WireGuard tunnels at the same time.\nNo warranty: use at your own risk.\n",
+                      "Mehrere WireGuard-Tunnel gleichzeitig.\nOhne Gewähr: Nutzung auf eigenes Risiko.\n"),
             attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: center])
         text.append(NSAttributedString(string: L("Instructions on GitHub", "Anleitung auf GitHub"), attributes: [
             .font: font, .paragraphStyle: center,
