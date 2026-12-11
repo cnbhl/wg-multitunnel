@@ -90,6 +90,12 @@ jobs:
           printf '[Interface]\n' > "$(printf 'Two\nLines.conf')"
           w import "$PWD/$(printf 'Two\nLines.conf')"
           w list | grep $'^two-lines\tdown\tTwo Lines\t'
+          ln -s "$PWD/title.conf" link.conf
+          w import "$PWD/link.conf" "$PWD/missing.conf" > out.txt
+          cat out.txt
+          grep 'link.conf is not a regular file, skipped' out.txt
+          grep 'missing.conf is not a regular file, skipped' out.txt
+          sudo test ! -e /etc/wireguard/link.conf
       - name: Uninstall
         run: |
           ./install.sh --uninstall
