@@ -56,6 +56,7 @@ xcrun --find swiftc >/dev/null 2>&1 || die "Swift compiler not found: xcode-sele
 
 T=$(mktemp -d)
 trap 'rm -rf $T' EXIT
+trap 'exit 1' INT TERM HUP   # $T holds profiles unpacked from a zip: remove it after Ctrl-C too
 
 # Build the app
 C=$T/Multitunnel.app/Contents
