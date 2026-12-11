@@ -48,7 +48,6 @@ parse() {
   done < $CONF/$1.conf
   endsec
   ROUTES=(${(u)ROUTES})
-  [[ $MTU == <-> ]] || die "invalid MTU in $1"
 }
 
 # endsec: called by parse at the end of each section. A peer without PersistentKeepalive gets 25
@@ -88,6 +87,7 @@ up() {
   (( $#ROUTES )) || die "$1 only has a default route; full tunnels are not supported"
   [[ -z ${ADDRS:#[0-9A-Fa-f:.]##(|/<->)} ]] || die "invalid Address in $1"
   [[ -z ${ROUTES:#[0-9A-Fa-f:.]##(|/<->)} ]] || die "invalid AllowedIPs in $1"   # they become arguments of route
+  [[ $MTU == <-> ]] || die "invalid MTU in $1"   # checked here, not in parse: "list" must survive a broken profile
   UNDO=($RUN/.$1 $RUN/.$1.err)
   trap 'STOP=1' INT TERM HUP QUIT PIPE   # a signal has to wait until the new socket is in UNDO
   WG_TUN_NAME_FILE=$RUN/.$1 wireguard-go utun </dev/null >$RUN/.$1.err 2>&1 || die "wireguard-go: $(<$RUN/.$1.err)"

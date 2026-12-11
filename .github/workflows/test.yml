@@ -106,6 +106,10 @@ jobs:
           printf '[Interface]\n[Peer]\nAllowedIPs = 10.97.0.0/24x\n' > badips.conf
           w import "$PWD/badips.conf"
           refused badips 'invalid AllowedIPs in badips'
+          printf '[Interface]\nMTU = abc\n[Peer]\nAllowedIPs = 10.97.0.0/24\n' > badmtu.conf
+          w import "$PWD/badmtu.conf"
+          refused badmtu 'invalid MTU in badmtu'
+          w list | grep $'^test-tunnel\tdown\t'     # one broken profile must not empty the list
           test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 0
       - name: Uninstall
         run: |
