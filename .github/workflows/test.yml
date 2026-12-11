@@ -8,6 +8,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # the steps below run scripts as root and never push
       - run: brew install wireguard-tools
       - name: Install with test profiles
         run: |
