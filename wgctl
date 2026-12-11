@@ -87,6 +87,7 @@ up() {
   if iface $1 >/dev/null; then return 0; fi
   (( $#ROUTES )) || die "$1 only has a default route; full tunnels are not supported"
   [[ -z ${ADDRS:#[0-9A-Fa-f:.]##(|/<->)} ]] || die "invalid Address in $1"
+  [[ -z ${ROUTES:#[0-9A-Fa-f:.]##(|/<->)} ]] || die "invalid AllowedIPs in $1"   # they become arguments of route
   UNDO=($RUN/.$1 $RUN/.$1.err)
   trap 'STOP=1' INT TERM HUP QUIT PIPE   # a signal has to wait until the new socket is in UNDO
   WG_TUN_NAME_FILE=$RUN/.$1 wireguard-go utun </dev/null >$RUN/.$1.err 2>&1 || die "wireguard-go: $(<$RUN/.$1.err)"

@@ -96,6 +96,17 @@ jobs:
           grep 'link.conf is not a regular file, skipped' out.txt
           grep 'missing.conf is not a regular file, skipped' out.txt
           sudo test ! -e /etc/wireguard/link.conf
+      - name: Refuse profiles with broken values
+        run: |
+          w() { sudo /opt/wg-multitunnel/bin/wgctl "$@"; }
+          refused() {  # refused NAME MESSAGE: "up NAME" fails with MESSAGE
+            if out=$(w up "$1" 2>&1); then echo "$1 accepted"; exit 1; fi
+            echo "$out"; echo "$out" | grep -q "$2"
+          }
+          printf '[Interface]\n[Peer]\nAllowedIPs = 10.97.0.0/24x\n' > badips.conf
+          w import "$PWD/badips.conf"
+          refused badips 'invalid AllowedIPs in badips'
+          test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 0
       - name: Uninstall
         run: |
           ./install.sh --uninstall
