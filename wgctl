@@ -15,7 +15,7 @@ die() { print -u2 -r -- "wgctl: $*"; exit 1 }
 (( EUID == 0 )) || die "must run as root"
 UNDO=() STOP=0   # UNDO: removed when wgctl fails or is interrupted; removing a control socket stops its wireguard-go
 trap 'rm -f $UNDO' EXIT
-trap 'exit 1' INT TERM HUP
+trap 'exit 1' INT TERM HUP QUIT PIPE
 
 check() { [[ $1 == [a-z0-9][a-z0-9_-]# && ${#1} -le 15 ]] || die "invalid tunnel name: $1" }
 
@@ -26,7 +26,9 @@ parse() {
   check $1; [[ -f $CONF/$1.conf ]] || die "no profile $CONF/$1.conf"
   TITLE=$1 ADDRS=() ROUTES=() PEERS=() MTU=1420 WGCONF=
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line == '# Name:'* ]]; then TITLE=${${line#'# Name:'}## #}; continue; fi
+    if [[ $line == '# Name:'* ]]; then  # control characters become spaces: a tab would shift the fields of "list"
+      TITLE=${${${${line#'# Name:'}//[$'\x01'-$'\x1f'$'\x7f']/ }## #}%% #}; continue
+    fi
     line=${${${line%%\#*}##[[:space:]]#}%%[[:space:]]#}
     if [[ -z $line ]]; then continue; fi
     if [[ $line == \[*\] ]]; then endsec; sec=${line:l}; WGCONF+=$line$'\n'; continue; fi
@@ -46,7 +48,6 @@ parse() {
   done < $CONF/$1.conf
   endsec
   ROUTES=(${(u)ROUTES})
-  [[ $MTU == <-> ]] || die "invalid MTU in $1"
 }
 
 # endsec: called by parse at the end of each section. A peer without PersistentKeepalive gets 25
@@ -85,12 +86,14 @@ up() {
   if iface $1 >/dev/null; then return 0; fi
   (( $#ROUTES )) || die "$1 only has a default route; full tunnels are not supported"
   [[ -z ${ADDRS:#[0-9A-Fa-f:.]##(|/<->)} ]] || die "invalid Address in $1"
+  [[ -z ${ROUTES:#[0-9A-Fa-f:.]##(|/<->)} ]] || die "invalid AllowedIPs in $1"   # they become arguments of route
+  [[ $MTU == <-> ]] || die "invalid MTU in $1"   # checked here, not in parse: "list" must survive a broken profile
   UNDO=($RUN/.$1 $RUN/.$1.err)
-  trap 'STOP=1' INT TERM HUP   # a signal has to wait until the new socket is in UNDO
+  trap 'STOP=1' INT TERM HUP QUIT PIPE   # a signal has to wait until the new socket is in UNDO
   WG_TUN_NAME_FILE=$RUN/.$1 wireguard-go utun </dev/null >$RUN/.$1.err 2>&1 || die "wireguard-go: $(<$RUN/.$1.err)"
   i=$(<$RUN/.$1); rm -f $UNDO
   UNDO=($SOCK/$i.sock)
-  trap 'exit 1' INT TERM HUP
+  trap 'exit 1' INT TERM HUP QUIT PIPE
   (( ! STOP )) || exit 1
   print -rn -- $WGCONF | wg setconf $i /dev/stdin   # the private key never touches the disk
   for a in $ADDRS; do
@@ -124,16 +127,19 @@ renew() {
 # case (a-z 0-9 - _, max. 15 characters); the original name is kept as "# Name:" for the menu. Never
 # replaces a profile: it holds the only copy of its private key.
 import() {
-  local f n b i seen=()
+  local f n b i t seen=()
   install -d -m 700 -o root -g wheel $CONF
   for f; do
-    n=${${${${${f:t:r}:l}//[^a-z0-9_-]/-}//-##/-}##-#}; n=${n:-tunnel} b=${n[1,13]} i=1
+    # root reads regular files only: a zip can contain links to files the user cannot read
+    if [[ -L $f || ! -f $f ]]; then print -r -- "${f:t} is not a regular file, skipped"; continue; fi
+    n=${${${${${f:t:r}:l}//[^a-z0-9_-]/-}//-##/-}##[-_]#}; n=${n:-tunnel} b=${n[1,13]} i=1
     n=${n[1,15]}
     while (( ${seen[(Ie)$n]} )); do n=$b-$((++i)); done
     seen+=($n)
     if ! grep -q '^\[Interface\]' $f; then print -r -- "${f:t} is not a WireGuard profile, skipped"; continue; fi
     if [[ -e $CONF/$n.conf ]]; then print -r -- "$n exists in $CONF, not replaced"; continue; fi
-    { grep -q '^# Name:' $f || print -r -- "# Name: ${f:t:r}"; cat $f } > $CONF/$n.conf   # mode 600 by umask
+    t=${${f:t:r}//[$'\x01'-$'\x1f'$'\x7f']/ }   # a file name may contain line breaks
+    { grep -q '^# Name:' $f || print -r -- "# Name: $t"; cat $f } > $CONF/$n.conf   # mode 600 by umask
     print -r -- "${f:t} -> $n"
   done
 }

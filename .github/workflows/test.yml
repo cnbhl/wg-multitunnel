@@ -8,6 +8,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # the steps below run scripts as root and never push
       - run: brew install wireguard-tools
       - name: Install with test profiles
         run: |
@@ -80,6 +82,40 @@ jobs:
           cp clash.conf "Other Tunnel.conf"
           sudo /opt/wg-multitunnel/bin/wgctl import "$PWD/Other Tunnel.conf" | grep 'Other Tunnel.conf -> other-tunnel'
           sudo -n /opt/wg-multitunnel/bin/wgctl list | grep $'^other-tunnel\tdown\tOther Tunnel'
+      - name: Import cleans names and skips what is not a profile
+        run: |
+          w() { sudo /opt/wg-multitunnel/bin/wgctl "$@"; }
+          # control characters in a title or a file name become spaces; other bytes (UTF-8) stay
+          printf '# Name: A\tB Ä ß\n[Interface]\n' > title.conf
+          w import "$PWD/title.conf"
+          w list | awk -F'\t' '$1 == "title" && NF == 6 && $3 == "A B Ä ß" { ok = 1 } END { exit !ok }'
+          printf '[Interface]\n' > "$(printf 'Two\nLines.conf')"
+          w import "$PWD/$(printf 'Two\nLines.conf')"
+          w list | grep $'^two-lines\tdown\tTwo Lines\t'
+          printf '[Interface]\n' > _under.conf     # a name starts with a letter or digit
+          w import "$PWD/_under.conf" | grep '_under.conf -> under'
+          w list | grep $'^under\tdown\t_under\t'
+          ln -s "$PWD/title.conf" link.conf
+          w import "$PWD/link.conf" "$PWD/missing.conf" > out.txt
+          cat out.txt
+          grep 'link.conf is not a regular file, skipped' out.txt
+          grep 'missing.conf is not a regular file, skipped' out.txt
+          sudo test ! -e /etc/wireguard/link.conf
+      - name: Refuse profiles with broken values
+        run: |
+          w() { sudo /opt/wg-multitunnel/bin/wgctl "$@"; }
+          refused() {  # refused NAME MESSAGE: "up NAME" fails with MESSAGE
+            if out=$(w up "$1" 2>&1); then echo "$1 accepted"; exit 1; fi
+            echo "$out"; echo "$out" | grep -q "$2"
+          }
+          printf '[Interface]\n[Peer]\nAllowedIPs = 10.97.0.0/24x\n' > badips.conf
+          w import "$PWD/badips.conf"
+          refused badips 'invalid AllowedIPs in badips'
+          printf '[Interface]\nMTU = abc\n[Peer]\nAllowedIPs = 10.97.0.0/24\n' > badmtu.conf
+          w import "$PWD/badmtu.conf"
+          refused badmtu 'invalid MTU in badmtu'
+          w list | grep $'^test-tunnel\tdown\t'     # one broken profile must not empty the list
+          test "$(pgrep -x wireguard-go | wc -l | tr -d ' ')" = 0
       - name: Uninstall
         run: |
           ./install.sh --uninstall
