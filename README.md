@@ -22,6 +22,8 @@ tunnels from the WireGuard app, use *Export tunnels to zip*, and **delete the zi
 it holds your private keys in plain text. To update, run `git pull && ./install.sh`. It asks
 whether connected tunnels keep running (the default) or are reconnected with the new version;
 reconnecting briefly interrupts open connections such as network drives.
+Also run `./install.sh` after `brew upgrade wireguard-tools`: Homebrew does not update the root-owned
+copies of `wg` and `wireguard-go` that Multitunnel uses.
 `./install.sh --uninstall` removes everything except your profiles.
 
 ### What you download and how much space it takes
