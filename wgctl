@@ -132,7 +132,7 @@ import() {
   for f; do
     # root reads regular files only: a zip can contain links to files the user cannot read
     if [[ -L $f || ! -f $f ]]; then print -r -- "${f:t} is not a regular file, skipped"; continue; fi
-    n=${${${${${f:t:r}:l}//[^a-z0-9_-]/-}//-##/-}##-#}; n=${n:-tunnel} b=${n[1,13]} i=1
+    n=${${${${${f:t:r}:l}//[^a-z0-9_-]/-}//-##/-}##[-_]#}; n=${n:-tunnel} b=${n[1,13]} i=1
     n=${n[1,15]}
     while (( ${seen[(Ie)$n]} )); do n=$b-$((++i)); done
     seen+=($n)

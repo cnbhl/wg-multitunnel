@@ -90,6 +90,9 @@ jobs:
           printf '[Interface]\n' > "$(printf 'Two\nLines.conf')"
           w import "$PWD/$(printf 'Two\nLines.conf')"
           w list | grep $'^two-lines\tdown\tTwo Lines\t'
+          printf '[Interface]\n' > _under.conf     # a name starts with a letter or digit
+          w import "$PWD/_under.conf" | grep '_under.conf -> under'
+          w list | grep $'^under\tdown\t_under\t'
           ln -s "$PWD/title.conf" link.conf
           w import "$PWD/link.conf" "$PWD/missing.conf" > out.txt
           cat out.txt
