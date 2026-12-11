@@ -80,6 +80,16 @@ jobs:
           cp clash.conf "Other Tunnel.conf"
           sudo /opt/wg-multitunnel/bin/wgctl import "$PWD/Other Tunnel.conf" | grep 'Other Tunnel.conf -> other-tunnel'
           sudo -n /opt/wg-multitunnel/bin/wgctl list | grep $'^other-tunnel\tdown\tOther Tunnel'
+      - name: Import cleans names and skips what is not a profile
+        run: |
+          w() { sudo /opt/wg-multitunnel/bin/wgctl "$@"; }
+          # control characters in a title or a file name become spaces; other bytes (UTF-8) stay
+          printf '# Name: A\tB Ä ß\n[Interface]\n' > title.conf
+          w import "$PWD/title.conf"
+          w list | awk -F'\t' '$1 == "title" && NF == 6 && $3 == "A B Ä ß" { ok = 1 } END { exit !ok }'
+          printf '[Interface]\n' > "$(printf 'Two\nLines.conf')"
+          w import "$PWD/$(printf 'Two\nLines.conf')"
+          w list | grep $'^two-lines\tdown\tTwo Lines\t'
       - name: Uninstall
         run: |
           ./install.sh --uninstall

@@ -26,7 +26,9 @@ parse() {
   check $1; [[ -f $CONF/$1.conf ]] || die "no profile $CONF/$1.conf"
   TITLE=$1 ADDRS=() ROUTES=() PEERS=() MTU=1420 WGCONF=
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line == '# Name:'* ]]; then TITLE=${${line#'# Name:'}## #}; continue; fi
+    if [[ $line == '# Name:'* ]]; then  # control characters become spaces: a tab would shift the fields of "list"
+      TITLE=${${${${line#'# Name:'}//[$'\x01'-$'\x1f'$'\x7f']/ }## #}%% #}; continue
+    fi
     line=${${${line%%\#*}##[[:space:]]#}%%[[:space:]]#}
     if [[ -z $line ]]; then continue; fi
     if [[ $line == \[*\] ]]; then endsec; sec=${line:l}; WGCONF+=$line$'\n'; continue; fi
@@ -124,7 +126,7 @@ renew() {
 # case (a-z 0-9 - _, max. 15 characters); the original name is kept as "# Name:" for the menu. Never
 # replaces a profile: it holds the only copy of its private key.
 import() {
-  local f n b i seen=()
+  local f n b i t seen=()
   install -d -m 700 -o root -g wheel $CONF
   for f; do
     n=${${${${${f:t:r}:l}//[^a-z0-9_-]/-}//-##/-}##-#}; n=${n:-tunnel} b=${n[1,13]} i=1
@@ -133,7 +135,8 @@ import() {
     seen+=($n)
     if ! grep -q '^\[Interface\]' $f; then print -r -- "${f:t} is not a WireGuard profile, skipped"; continue; fi
     if [[ -e $CONF/$n.conf ]]; then print -r -- "$n exists in $CONF, not replaced"; continue; fi
-    { grep -q '^# Name:' $f || print -r -- "# Name: ${f:t:r}"; cat $f } > $CONF/$n.conf   # mode 600 by umask
+    t=${${f:t:r}//[$'\x01'-$'\x1f'$'\x7f']/ }   # a file name may contain line breaks
+    { grep -q '^# Name:' $f || print -r -- "# Name: $t"; cat $f } > $CONF/$n.conf   # mode 600 by umask
     print -r -- "${f:t} -> $n"
   done
 }
