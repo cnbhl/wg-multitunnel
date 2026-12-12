@@ -23,9 +23,12 @@ func newer(_ a: String, than b: String) -> Bool {
 
 struct Tunnel {
     let name: String, up: Bool, title: String, routes: [String], handshake: Int?, upFor: Int
+    /// "NETWORK INTERFACE": a route sends traffic for this network past the tunnel (checked by wgctl list)
+    let bypass: String
     /// Up, but the peer has not answered for 3 minutes. wgctl sets a keepalive, so a reachable peer
     /// answers at least every 2 minutes.
     var silent: Bool { up && (handshake ?? upFor) > 180 }
+    var rerouted: Bool { up && !bypass.isEmpty }
 }
 
 @discardableResult
@@ -46,13 +49,18 @@ func tunnels() -> [Tunnel] {
         let f = $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         return f.count >= 6 ? Tunnel(name: f[0], up: f[1] == "up", title: f[2],
                                      routes: f[3].split(separator: ",").map(String.init),
-                                     handshake: Int(f[4]), upFor: Int(f[5]) ?? 0) : nil
+                                     handshake: Int(f[4]), upFor: Int(f[5]) ?? 0,
+                                     bypass: f.count > 6 ? f[6] : "") : nil
     }
 }
 
-/// "answered 20 s ago", "connecting …" or "no answer for 4 min"
+/// "answered 20 s ago", "connecting …", "no answer for 4 min" or "10.5.0.0/24 bypasses the tunnel (en0)"
 func status(_ t: Tunnel) -> String? {
     guard t.up else { return nil }
+    if t.rerouted {
+        let b = t.bypass.split(separator: " "), net = b.first ?? "", via = b.last ?? ""
+        return L("\(net) bypasses the tunnel (\(via))", "\(net) umgeht den Tunnel (\(via))")
+    }
     func ago(_ s: Int) -> String { s < 120 ? "\(s) s" : L("\(s / 60) min", "\(s / 60) Min.") }
     if t.silent { return L("no answer for \(ago(t.handshake ?? t.upFor))", "seit \(ago(t.handshake ?? t.upFor)) keine Antwort") }
     guard let h = t.handshake else { return L("connecting …", "verbindet …") }
@@ -103,11 +111,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func setIcon(_ list: [Tunnel]) {
         if !busy { current = list }
-        let active = list.filter(\.up)
-        item.button?.image = NSImage(systemSymbolName: busy ? "arrow.triangle.2.circlepath"
-                                     : active.contains(where: \.silent) ? "exclamationmark.shield.fill"
-                                     : active.isEmpty ? "shield" : "lock.shield.fill",
-                                     accessibilityDescription: "WireGuard")
+        let active = list.filter(\.up), rerouted = !busy && active.contains(where: \.rerouted)
+        let image = NSImage(systemSymbolName: busy ? "arrow.triangle.2.circlepath"
+                            : active.contains(where: { $0.silent || $0.rerouted }) ? "exclamationmark.shield.fill"
+                            : active.isEmpty ? "shield" : "lock.shield.fill",
+                            accessibilityDescription: "WireGuard")
+        // orange while traffic for a tunnel's network goes past it (a colored symbol is no template image)
+        item.button?.image = rerouted ? image?.withSymbolConfiguration(.init(paletteColors: [.systemOrange])) : image
         item.button?.title = active.count > 1 ? "\(active.count)" : ""
     }
 
@@ -144,7 +154,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let a = NSMutableAttributedString(string: t.title + "   ", attributes: [.font: NSFont.menuFont(ofSize: 0)])
                 a.append(NSAttributedString(string: s, attributes: [
                     .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
-                    .foregroundColor: t.silent ? NSColor.systemOrange : NSColor.secondaryLabelColor]))
+                    .foregroundColor: t.silent || t.rerouted ? NSColor.systemOrange : NSColor.secondaryLabelColor]))
                 mi.attributedTitle = a
             }
             if !t.up, inApp.contains(where: { t.title.hasPrefix($0) }) {
