@@ -4,7 +4,7 @@ A tiny macOS menu bar app that keeps **several WireGuard® tunnels connected at 
 The official WireGuard app for macOS only allows one active tunnel; Multitunnel lets you reach
 `10.1.0.1` through one server and `172.20.0.1` through another, side by side.
 
-About 600 lines in total: a Swift menu bar app, a zsh helper and an installer, readable in a few minutes.
+About 700 lines in total: a Swift menu bar app, a zsh helper and an installer, readable in a few minutes.
 
 ![menu](https://img.shields.io/badge/macOS-13%2B-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
@@ -43,6 +43,9 @@ Click the shield in the menu bar and tick the tunnels you want. Hover over a tun
 
 - Next to each connected tunnel you see when its server last answered. If it has not answered for
   3 minutes, the text turns orange and the shield shows an exclamation mark.
+- If part of a connected tunnel's networks is routed past it, the shield turns orange and the tunnel
+  shows which network goes where, for example `192.168.1.0/24 bypasses the tunnel (en0)`. See
+  [Security](#security).
 - *Import Tunnels …* adds `.conf` files or a WireGuard export (`.zip`); macOS asks for your
   administrator password. An existing profile is never replaced: remove it first with
   `sudo rm /etc/wireguard/NAME.conf`.
@@ -85,8 +88,15 @@ Multitunnel.app ──sudo -n──▶ /opt/wg-multitunnel/bin/wgctl ──▶ w
 - When a tunnel starts, `wgctl` checks that each of its routes exists on the tunnel. If the same
   network is already routed elsewhere, for example because a foreign Wi-Fi uses the address range of
   your home network, the tunnel is not started instead of quietly sending that traffic to the local
-  network. A smaller local network inside a tunnel's range still wins: with a `10.0.0.0/8` tunnel in
-  a `10.5.5.0/24` Wi-Fi, `10.5.5.x` stays local.
+  network.
+- While a tunnel is connected, Multitunnel checks the routing table every minute and whenever you open
+  the menu. If a route sends part of a tunnel's networks through another interface, the shield turns
+  orange. This covers a Wi-Fi you join later that uses the same or an overlapping range, a smaller
+  local network inside a tunnel's range (with a `10.0.0.0/8` tunnel in a `10.5.5.0/24` Wi-Fi,
+  `10.5.5.x` stays local) and more specific routes pushed by a DHCP server (TunnelVision,
+  CVE-2024-3661). It only warns: that traffic goes to the local network until you leave it, also in
+  the minute before the check. Services without their own encryption, such as SMB shares or plain
+  HTTP pages, are the ones exposed.
 - Any program running as your user can connect, disconnect and list tunnels (names and routes,
   never keys).
 - Only import profiles you trust: `AllowedIPs` decides what goes through a tunnel, and a profile with
@@ -107,7 +117,7 @@ Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 - Every profile in `/etc/wireguard` is listed, also ones written for `wg-quick`; their `PostUp` and
   similar scripts are not run.
 - Endpoint host names are resolved once when a tunnel starts.
-- IPv6 routes are set, but the overlap check only looks at IPv4.
+- IPv6 routes are set, but the overlap check and the check for more specific routes only look at IPv4.
 
 ## Related projects
 
